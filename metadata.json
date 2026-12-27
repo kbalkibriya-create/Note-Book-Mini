@@ -1,0 +1,6 @@
+{
+  "name": "NoteBook Mini",
+  "description": "সম্পূর্ণ অফলাইন ব্যক্তিগত হিসাব-খাতা, আয়-ব্যয়, বাসা ভাড়া, বাজার, বিল, সঞ্চয়, ধার-দেনা ও ডিজিটাল নোটবুক।",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

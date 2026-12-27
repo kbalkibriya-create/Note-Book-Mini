@@ -1,0 +1,362 @@
+package com.example.ui.vm
+
+import android.app.Application
+import android.net.Uri
+import androidx.lifecycle.AndroidViewModel
+import androidx.lifecycle.viewModelScope
+import com.example.NoteBookMiniApp
+import com.example.core.BackupPreview
+import com.example.core.BackupResult
+import com.example.core.DateUtil
+import com.example.core.SecurityManager
+import com.example.data.db.*
+import com.example.data.prefs.AppAccent
+import com.example.data.prefs.AppThemeMode
+import com.example.data.prefs.UserSettings
+import com.example.domain.AccountingEngine
+import com.example.domain.DashboardMetrics
+import com.example.domain.MonthlySummary
+import com.example.domain.YearlySummary
+import com.example.export.ReportExportRequest
+import kotlinx.coroutines.flow.*
+import kotlinx.coroutines.launch
+
+data class AppUiState(
+    val settings: UserSettings = UserSettings(),
+    val currencies: List<CurrencyEntity> = emptyList(),
+    val currenciesByCode: Map<String, CurrencyEntity> = emptyMap(),
+    val countries: List<CountryEntity> = emptyList(),
+    val exchangeRates: List<ExchangeRateEntity> = emptyList(),
+    val incomeCategories: List<IncomeCategoryEntity> = emptyList(),
+    val expenseCategories: List<ExpenseCategoryEntity> = emptyList(),
+    val transactions: List<TransactionEntity> = emptyList(),
+    val txAttachments: List<TransactionAttachmentEntity> = emptyList(),
+    val rentRecords: List<RentRecordEntity> = emptyList(),
+    val bills: List<BillEntity> = emptyList(),
+    val marketRecords: List<MarketRecordEntity> = emptyList(),
+    val marketItems: List<MarketItemEntity> = emptyList(),
+    val loans: List<LoanEntity> = emptyList(),
+    val loanPayments: List<LoanPaymentEntity> = emptyList(),
+    val savingsGoals: List<SavingsGoalEntity> = emptyList(),
+    val savingsTransactions: List<SavingsTransactionEntity> = emptyList(),
+    val budgets: List<BudgetEntity> = emptyList(),
+    val notes: List<NoteEntity> = emptyList(),
+    val noteAttachments: List<NoteAttachmentEntity> = emptyList(),
+    val reminders: List<ReminderEntity> = emptyList(),
+    val backupHistory: List<BackupHistoryEntity> = emptyList(),
+    val dashboard: DashboardMetrics? = null,
+    val baseCurrencyEntity: CurrencyEntity = Iso4217Data.currencies.first(),
+    val isLocked: Boolean = false,
+    val toastMessage: String? = null
+)
+
+private data class CoreSlice(
+    val settings: UserSettings,
+    val currencies: List<CurrencyEntity>,
+    val countries: List<CountryEntity>,
+    val rates: List<ExchangeRateEntity>,
+    val incCats: List<IncomeCategoryEntity>,
+    val expCats: List<ExpenseCategoryEntity>
+)
+
+private data class LedgerSlice(
+    val txs: List<TransactionEntity>,
+    val txAtts: List<TransactionAttachmentEntity>,
+    val rents: List<RentRecordEntity>,
+    val bills: List<BillEntity>,
+    val markets: List<MarketRecordEntity>,
+    val marketItems: List<MarketItemEntity>
+)
+
+private data class ExtraSlice(
+    val loans: List<LoanEntity>,
+    val loanPays: List<LoanPaymentEntity>,
+    val goals: List<SavingsGoalEntity>,
+    val savTxs: List<SavingsTransactionEntity>,
+    val budgets: List<BudgetEntity>,
+    val notes: List<NoteEntity>,
+    val noteAtts: List<NoteAttachmentEntity>,
+    val reminders: List<ReminderEntity>,
+    val backups: List<BackupHistoryEntity>
+)
+
+class AppViewModel(application: Application) : AndroidViewModel(application) {
+    private val container = (application as NoteBookMiniApp).container
+    val repo = container.financeRepository
+    val settingsRepo = container.settingsRepository
+    val storage = container.storageManager
+    val backupManager = container.backupManager
+    val reportExporter = container.reportExporter
+
+    private val _isLocked = MutableStateFlow(false)
+    private val _toast = MutableStateFlow<String?>(null)
+    private var lockCheckedOnLaunch = false
+
+    private val coreFlow = combine(
+        settingsRepo.settingsFlow,
+        repo.currencies,
+        repo.countries,
+        repo.exchangeRates,
+        repo.incomeCategories,
+        repo.expenseCategories
+    ) { arr: Array<Any?> ->
+        @Suppress("UNCHECKED_CAST")
+        CoreSlice(
+            settings = arr[0] as UserSettings,
+            currencies = arr[1] as List<CurrencyEntity>,
+            countries = arr[2] as List<CountryEntity>,
+            rates = arr[3] as List<ExchangeRateEntity>,
+            incCats = arr[4] as List<IncomeCategoryEntity>,
+            expCats = arr[5] as List<ExpenseCategoryEntity>
+        )
+    }
+
+    private val ledgerFlow = combine(
+        repo.allTransactions,
+        repo.allTxAttachments,
+        repo.rentRecords,
+        repo.bills,
+        repo.marketRecords,
+        repo.allMarketItems
+    ) { arr: Array<Any?> ->
+        @Suppress("UNCHECKED_CAST")
+        LedgerSlice(
+            txs = arr[0] as List<TransactionEntity>,
+            txAtts = arr[1] as List<TransactionAttachmentEntity>,
+            rents = arr[2] as List<RentRecordEntity>,
+            bills = arr[3] as List<BillEntity>,
+            markets = arr[4] as List<MarketRecordEntity>,
+            marketItems = arr[5] as List<MarketItemEntity>
+        )
+    }
+
+    private val extraPart1 = combine(
+        repo.loans,
+        repo.loanPayments,
+        repo.savingsGoals,
+        repo.savingsTransactions,
+        repo.budgets
+    ) { loans, loanPays, goals, savTxs, budgets ->
+        listOf(loans, loanPays, goals, savTxs, budgets)
+    }
+
+    private val extraPart2 = combine(
+        repo.notes,
+        repo.noteAttachments,
+        repo.reminders,
+        repo.backupHistory
+    ) { notes, noteAtts, reminders, backups ->
+        listOf(notes, noteAtts, reminders, backups)
+    }
+
+    @Suppress("UNCHECKED_CAST")
+    private val extraFlow = combine(extraPart1, extraPart2) { p1, p2 ->
+        ExtraSlice(
+            loans = p1[0] as List<LoanEntity>,
+            loanPays = p1[1] as List<LoanPaymentEntity>,
+            goals = p1[2] as List<SavingsGoalEntity>,
+            savTxs = p1[3] as List<SavingsTransactionEntity>,
+            budgets = p1[4] as List<BudgetEntity>,
+            notes = p2[0] as List<NoteEntity>,
+            noteAtts = p2[1] as List<NoteAttachmentEntity>,
+            reminders = p2[2] as List<ReminderEntity>,
+            backups = p2[3] as List<BackupHistoryEntity>
+        )
+    }
+
+    val uiState: StateFlow<AppUiState> = combine(
+        coreFlow,
+        ledgerFlow,
+        extraFlow,
+        _isLocked,
+        _toast
+    ) { core, ledger, extra, locked, toast ->
+        val byCode = if (core.currencies.isNotEmpty()) {
+            core.currencies.associateBy { it.code }
+        } else {
+            Iso4217Data.currencies.associateBy { it.code }
+        }
+        val baseCur = byCode[core.settings.baseCurrency] ?: Iso4217Data.currencies.first()
+        val catColors = buildMap<String, Long> {
+            core.expCats.forEach { put(it.nameEn, it.colorHex); put(it.nameBn, it.colorHex) }
+            core.incCats.forEach { put(it.nameEn, it.colorHex); put(it.nameBn, it.colorHex) }
+        }
+        val metrics = AccountingEngine.calculateDashboardMetrics(
+            transactions = ledger.txs,
+            savingsGoals = extra.goals,
+            rentRecords = ledger.rents,
+            loans = extra.loans,
+            baseCurrency = core.settings.baseCurrency,
+            currenciesByCode = byCode,
+            categoryColors = catColors
+        )
+
+        AppUiState(
+            settings = core.settings,
+            currencies = if (core.currencies.isNotEmpty()) core.currencies else Iso4217Data.currencies,
+            currenciesByCode = byCode,
+            countries = if (core.countries.isNotEmpty()) core.countries else Iso4217Data.countries,
+            exchangeRates = core.rates,
+            incomeCategories = core.incCats,
+            expenseCategories = core.expCats,
+            transactions = ledger.txs,
+            txAttachments = ledger.txAtts,
+            rentRecords = ledger.rents,
+            bills = ledger.bills,
+            marketRecords = ledger.markets,
+            marketItems = ledger.marketItems,
+            loans = extra.loans,
+            loanPayments = extra.loanPays,
+            savingsGoals = extra.goals,
+            savingsTransactions = extra.savTxs,
+            budgets = extra.budgets,
+            notes = extra.notes,
+            noteAttachments = extra.noteAtts,
+            reminders = extra.reminders,
+            backupHistory = extra.backups,
+            dashboard = metrics,
+            baseCurrencyEntity = baseCur,
+            isLocked = locked,
+            toastMessage = toast
+        )
+    }.stateIn(
+        scope = viewModelScope,
+        started = SharingStarted.WhileSubscribed(5000),
+        initialValue = AppUiState()
+    )
+
+    init {
+        viewModelScope.launch {
+            settingsRepo.settingsFlow.first().let { s ->
+                if (!lockCheckedOnLaunch && !s.pinHash.isNullOrBlank()) {
+                    _isLocked.value = true
+                }
+                lockCheckedOnLaunch = true
+            }
+        }
+    }
+
+    fun onAppBackgrounded() {
+        viewModelScope.launch {
+            settingsRepo.setLastBackgroundAtMs(System.currentTimeMillis())
+        }
+    }
+
+    fun onAppForegrounded() {
+        viewModelScope.launch {
+            val s = settingsRepo.settingsFlow.first()
+            if (!s.pinHash.isNullOrBlank() && s.lastBackgroundAtMs > 0L) {
+                val elapsedSec = (System.currentTimeMillis() - s.lastBackgroundAtMs) / 1000L
+                if (elapsedSec >= s.lockTimeoutSeconds) {
+                    _isLocked.value = true
+                }
+            }
+        }
+    }
+
+    fun unlockWithPin(pin: String): Boolean {
+        val s = uiState.value.settings
+        val ok = SecurityManager.verifyPin(pin, s.pinHash, s.pinSalt)
+        if (ok) _isLocked.value = false
+        return ok
+    }
+
+    fun unlockWithBiometric() {
+        _isLocked.value = false
+    }
+
+    fun showToast(msg: String) {
+        _toast.value = msg
+    }
+
+    fun clearToast() {
+        _toast.value = null
+    }
+
+    // Report helpers
+    fun monthlySummary(year: Int, month: Int): MonthlySummary {
+        val st = uiState.value
+        val colors = buildMap<String, Long> {
+            st.expenseCategories.forEach { put(it.nameEn, it.colorHex); put(it.nameBn, it.colorHex) }
+            st.incomeCategories.forEach { put(it.nameEn, it.colorHex); put(it.nameBn, it.colorHex) }
+        }
+        return AccountingEngine.calculateMonthlySummary(
+            year, month, st.transactions, st.settings.baseCurrency, st.currenciesByCode, colors
+        )
+    }
+
+    fun yearlySummary(year: Int): YearlySummary {
+        val st = uiState.value
+        val colors = buildMap<String, Long> {
+            st.expenseCategories.forEach { put(it.nameEn, it.colorHex); put(it.nameBn, it.colorHex) }
+        }
+        return AccountingEngine.calculateYearlySummary(
+            year, st.transactions, st.settings.baseCurrency, st.currenciesByCode, colors
+        )
+    }
+
+    fun exportReport(format: String, request: ReportExportRequest) {
+        viewModelScope.launch {
+            try {
+                when (format) {
+                    "PDF" -> {
+                        val file = reportExporter.exportPdf(request)
+                        reportExporter.shareFile(file, "application/pdf")
+                    }
+                    "CSV" -> {
+                        val file = reportExporter.exportCsv(request)
+                        reportExporter.shareFile(file, "text/csv")
+                    }
+                    "TXT" -> {
+                        val file = reportExporter.exportTxt(request)
+                        reportExporter.shareFile(file, "text/plain")
+                    }
+                }
+                showToast(if (uiState.value.settings.language == "bn") "$format রিপোর্ট তৈরি হয়েছে" else "$format report exported")
+            } catch (e: Exception) {
+                showToast(e.message ?: "Export failed")
+            }
+        }
+    }
+
+    // Settings quick wrappers
+    fun setLanguage(lang: String) = viewModelScope.launch { settingsRepo.setLanguage(lang) }
+    fun setThemeMode(mode: AppThemeMode) = viewModelScope.launch { settingsRepo.setThemeMode(mode) }
+    fun setAccent(accent: AppAccent) = viewModelScope.launch { settingsRepo.setAccent(accent) }
+    fun setBaseCurrency(code: String) = viewModelScope.launch { settingsRepo.setBaseCurrency(code) }
+    fun setDefaultCountry(cc: String, cur: String?) = viewModelScope.launch { settingsRepo.setDefaultCountry(cc, cur) }
+    fun setFontScale(percent: Int) = viewModelScope.launch { settingsRepo.setFontScalePercent(percent) }
+    fun setDateFormat(fmt: String) = viewModelScope.launch { settingsRepo.setDateFormat(fmt) }
+    fun setUseBengaliDigits(use: Boolean) = viewModelScope.launch { settingsRepo.setUseBengaliDigits(use) }
+    fun setPin(pin: String?) = viewModelScope.launch {
+        if (pin.isNullOrBlank()) settingsRepo.setPin(null, null)
+        else {
+            val (h, salt) = SecurityManager.hashPin(pin)
+            settingsRepo.setPin(h, salt)
+        }
+    }
+    fun setBiometric(enabled: Boolean) = viewModelScope.launch { settingsRepo.setBiometricEnabled(enabled) }
+    fun setLockTimeout(sec: Int) = viewModelScope.launch { settingsRepo.setLockTimeoutSeconds(sec) }
+    fun setRemindersEnabled(enabled: Boolean) = viewModelScope.launch { settingsRepo.setRemindersEnabled(enabled) }
+    fun toggleDashboardCard(key: String, value: Boolean) = viewModelScope.launch { settingsRepo.updateDashboardToggle(key, value) }
+
+    // Backup wrappers
+    fun exportBackup(uri: Uri, name: String, onDone: (BackupResult) -> Unit) = viewModelScope.launch {
+        onDone(backupManager.exportBackupToUri(uri, name))
+    }
+
+    fun inspectBackup(uri: Uri, onDone: (BackupPreview) -> Unit) = viewModelScope.launch {
+        onDone(backupManager.inspectBackupUri(uri))
+    }
+
+    fun restoreBackup(uri: Uri, onDone: (BackupResult) -> Unit) = viewModelScope.launch {
+        onDone(backupManager.restoreBackupFromUri(uri))
+    }
+
+    fun resetAll(onDone: () -> Unit) = viewModelScope.launch {
+        repo.resetAllData()
+        settingsRepo.clearAll()
+        _isLocked.value = false
+        onDone()
+    }
+}

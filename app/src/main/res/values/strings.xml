@@ -1,0 +1,7 @@
+<resources>
+    <string name="app_name">NoteBook Mini</string>
+    <string name="tagline">আপনার ব্যক্তিগত হিসাবের সেরা সঙ্গী</string>
+    <string name="tagline_bottom">আপনার টাকা, আপনার হিসাব — সবসময়, সবখানে!</string>
+    <string name="notification_channel_reminders">NoteBook Mini Reminders</string>
+    <string name="notification_channel_reminders_desc">Rent, bill, loan, and custom offline payment reminders</string>
+</resources>
