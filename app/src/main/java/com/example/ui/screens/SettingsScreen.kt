@@ -1,9 +1,17 @@
 package com.example.ui.screens
 
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.PickVisualMediaRequest
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
@@ -12,23 +20,32 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
+import coil.compose.AsyncImage
 import com.example.core.DateUtil
 import com.example.core.SecurityManager
-import com.example.data.prefs.AppAccent
-import com.example.data.prefs.AppThemeMode
+import com.example.data.prefs.*
 import com.example.export.ReportExportRequest
+import com.example.ui.components.DeveloperInfoCard
+import com.example.ui.components.GlassCard
+import com.example.ui.components.Icon3DBadge
 import com.example.ui.components.NoteBookTopBar
 import com.example.ui.i18n.LocalStrings
 import com.example.ui.navigation.Routes
-import com.example.ui.theme.LocalFinanceColors
+import com.example.ui.theme.*
 import com.example.ui.vm.AppUiState
 import com.example.ui.vm.AppViewModel
+import kotlinx.coroutines.launch
+import java.io.File
 
 @Composable
 fun SettingsScreen(
@@ -40,53 +57,240 @@ fun SettingsScreen(
     val fc = LocalFinanceColors.current
     val isBn = s.isBn
     val context = LocalContext.current
+    val scope = rememberCoroutineScope()
     val set = state.settings
+    val bioAvail = remember { SecurityManager.isBiometricAvailable(context) }
 
     var showPinDialog by remember { mutableStateOf(false) }
+    var pendingLockModeAfterPin by remember { mutableStateOf<LockMode?>(null) }
     var showResetDialog by remember { mutableStateOf(false) }
-    var showAboutDialog by remember { mutableStateOf(false) }
-    var showPrivacyDialog by remember { mutableStateOf(false) }
+
+    val bgPhotoPicker = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.PickVisualMedia()
+    ) { uri ->
+        if (uri != null) {
+            scope.launch {
+                val saved = vm.storage.importAndCompressUri(uri)
+                if (saved != null) {
+                    vm.setCustomBgPhoto(saved.filePath)
+                    vm.showToast(if (isBn) "ব্যাকগ্রাউন্ড ছবি সেট হয়েছে" else "Background photo applied")
+                } else {
+                    vm.showToast(if (isBn) "ছবি লোড করা যায়নি" else "Could not import photo")
+                }
+            }
+        }
+    }
 
     val attachKb = remember(state.txAttachments, state.noteAttachments) { vm.storage.totalAttachmentBytes() / 1024L }
     val exportKb = remember { vm.storage.totalExportBytes() / 1024L }
 
-    Scaffold(topBar = { NoteBookTopBar(title = s.settingsTitle) }) { pad ->
+    Scaffold(
+        containerColor = Color.Transparent,
+        topBar = { NoteBookTopBar(title = s.settingsTitle) }
+    ) { pad ->
         LazyColumn(
-            modifier = Modifier.fillMaxSize().padding(pad).background(MaterialTheme.colorScheme.background),
-            contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 104.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp)
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(pad)
+                .background(Color.Transparent),
+            contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 112.dp),
+            verticalArrangement = Arrangement.spacedBy(14.dp)
         ) {
-            // Language & Region
+            // 1. Language & Currency (Defaults: বাংলা + ৳ BDT)
             item {
-                SettingsGroup(if (isBn) "ভাষা ও মুদ্রা" else "Language & Currency") {
+                SettingsGlassGroup(if (isBn) "ভাষা ও মুদ্রা" else "Language & Currency") {
                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        FilterChip(selected = set.language == "bn", onClick = { vm.setLanguage("bn") }, label = { Text("বাংলা") }, modifier = Modifier.weight(1f))
-                        FilterChip(selected = set.language == "en", onClick = { vm.setLanguage("en") }, label = { Text("English") }, modifier = Modifier.weight(1f))
+                        FilterChip(
+                            selected = set.language == "bn",
+                            onClick = { vm.setLanguage("bn") },
+                            label = { Text("বাংলা (Default)", maxLines = 1) },
+                            modifier = Modifier.weight(1f).testTag("lang_bn")
+                        )
+                        FilterChip(
+                            selected = set.language == "en",
+                            onClick = { vm.setLanguage("en") },
+                            label = { Text("English", maxLines = 1) },
+                            modifier = Modifier.weight(1f).testTag("lang_en")
+                        )
                     }
-                    HorizontalDivider()
-                    SettingsClickRow(Icons.Filled.CurrencyExchange, s.currencyTitle, "${state.baseCurrencyEntity.flagEmoji} ${state.baseCurrencyEntity.code} (${state.baseCurrencyEntity.symbol})") {
-                        onNavigate(Routes.CURRENCY)
+                    HorizontalDivider(color = MaterialTheme.colorScheme.outline.copy(alpha = 0.25f))
+                    SettingsClickRow3D(
+                        icon = Icons.Filled.CurrencyExchange,
+                        topColor = Color(0xFF38BDF8),
+                        bottomColor = Color(0xFF0369A1),
+                        title = s.currencyTitle,
+                        subtitle = "${state.baseCurrencyEntity.flagEmoji} ${state.baseCurrencyEntity.code} (${state.baseCurrencyEntity.symbol})"
+                    ) { onNavigate(Routes.CURRENCY) }
+                    SettingsToggleRow(if (isBn) "বাংলা সংখ্যা ব্যবহার করুন" else "Use Bengali digits", set.useBengaliDigits) {
+                        vm.setUseBengaliDigits(it)
                     }
-                    SettingsToggleRow(if (isBn) "বাংলা সংখ্যা ব্যবহার করুন" else "Use Bengali digits", set.useBengaliDigits) { vm.setUseBengaliDigits(it) }
-                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        listOf("dd MMM yyyy", "dd/MM/yyyy", "yyyy-MM-dd").forEach { fmt ->
-                            FilterChip(selected = set.dateFormat == fmt, onClick = { vm.setDateFormat(fmt) }, label = { Text(fmt, style = MaterialTheme.typography.labelSmall) })
+                    LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        items(listOf("dd MMM yyyy", "dd/MM/yyyy", "yyyy-MM-dd")) { fmt ->
+                            FilterChip(
+                                selected = set.dateFormat == fmt,
+                                onClick = { vm.setDateFormat(fmt) },
+                                label = { Text(fmt, style = MaterialTheme.typography.labelSmall) }
+                            )
                         }
                     }
                 }
             }
 
-            // Appearance
+            // 2. Theme, Glassmorphism, Blur, Textures & Custom Background Photo
             item {
-                SettingsGroup(if (isBn) "থিম ও ডিজাইন" else "Appearance") {
+                SettingsGlassGroup(if (isBn) "থিম, গ্লাস ব্লার ও ব্যাকগ্রাউন্ড" else "Theme, Glass Blur & Wallpaper") {
                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         FilterChip(selected = set.themeMode == AppThemeMode.LIGHT, onClick = { vm.setThemeMode(AppThemeMode.LIGHT) }, label = { Text("Light") }, modifier = Modifier.weight(1f))
                         FilterChip(selected = set.themeMode == AppThemeMode.DARK, onClick = { vm.setThemeMode(AppThemeMode.DARK) }, label = { Text("Dark") }, modifier = Modifier.weight(1f))
                         FilterChip(selected = set.themeMode == AppThemeMode.AMOLED, onClick = { vm.setThemeMode(AppThemeMode.AMOLED) }, label = { Text("AMOLED") }, modifier = Modifier.weight(1f))
                     }
+
+                    Text(if (isBn) "ব্যাকগ্রাউন্ডের ধরন" else "Background Style", style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.SemiBold)
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        FilterChip(
+                            selected = set.bgStyle == BgStyle.GRADIENT,
+                            onClick = { vm.setBgStyle(BgStyle.GRADIENT) },
+                            label = { Text(if (isBn) "রঙ" else "Color") },
+                            modifier = Modifier.weight(1f).testTag("bg_style_color")
+                        )
+                        FilterChip(
+                            selected = set.bgStyle == BgStyle.TEXTURE,
+                            onClick = { vm.setBgStyle(BgStyle.TEXTURE) },
+                            label = { Text(if (isBn) "টেক্সচার" else "Texture") },
+                            modifier = Modifier.weight(1f).testTag("bg_style_texture")
+                        )
+                        FilterChip(
+                            selected = set.bgStyle == BgStyle.PHOTO,
+                            onClick = {
+                                if (set.customBgPhotoPath != null) vm.setBgStyle(BgStyle.PHOTO)
+                                else bgPhotoPicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
+                            },
+                            label = { Text(if (isBn) "ফটো" else "Photo") },
+                            modifier = Modifier.weight(1f).testTag("bg_style_photo")
+                        )
+                    }
+
+                    // Color Palette Swatches (shown for Gradient & Texture base)
+                    if (set.bgStyle != BgStyle.PHOTO) {
+                        Text(if (isBn) "রঙের প্যালেট" else "Color Palette", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        LazyRow(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                            items(BgColorPreset.entries) { preset ->
+                                val swatchColors = swatchFor(preset)
+                                val selected = set.bgColorPreset == preset
+                                Column(
+                                    horizontalAlignment = Alignment.CenterHorizontally,
+                                    modifier = Modifier
+                                        .clip(RoundedCornerShape(14.dp))
+                                        .clickable { vm.setBgColorPreset(preset) }
+                                        .padding(4.dp)
+                                        .testTag("bg_preset_${preset.name}")
+                                ) {
+                                    Box(
+                                        modifier = Modifier
+                                            .size(46.dp)
+                                            .clip(CircleShape)
+                                            .background(Brush.linearGradient(swatchColors))
+                                            .border(
+                                                width = if (selected) 3.dp else 1.dp,
+                                                color = if (selected) GoldAccent else Color.White.copy(alpha = 0.7f),
+                                                shape = CircleShape
+                                            ),
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                        if (selected) Icon(Icons.Filled.Check, contentDescription = null, tint = Color.White, modifier = Modifier.size(20.dp))
+                                    }
+                                    Spacer(Modifier.height(3.dp))
+                                    Text(
+                                        presetLabel(preset, isBn),
+                                        style = MaterialTheme.typography.labelSmall,
+                                        fontWeight = if (selected) FontWeight.Bold else FontWeight.Normal
+                                    )
+                                }
+                            }
+                        }
+                    }
+
+                    // Texture Selector
+                    if (set.bgStyle == BgStyle.TEXTURE) {
+                        Text(if (isBn) "ডিফল্ট টেক্সচার" else "Default Textures", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            items(BgTexturePreset.entries) { tex ->
+                                FilterChip(
+                                    selected = set.bgTexturePreset == tex,
+                                    onClick = { vm.setBgTexturePreset(tex) },
+                                    label = { Text(textureLabel(tex, isBn), style = MaterialTheme.typography.labelSmall) }
+                                )
+                            }
+                        }
+                    }
+
+                    // Custom Gallery Photo Picker
+                    if (set.bgStyle == BgStyle.PHOTO) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            val photoFile = set.customBgPhotoPath?.let { File(it) }
+                            if (photoFile != null && photoFile.exists()) {
+                                AsyncImage(
+                                    model = photoFile,
+                                    contentDescription = "Selected wallpaper preview",
+                                    contentScale = ContentScale.Crop,
+                                    modifier = Modifier
+                                        .size(56.dp)
+                                        .clip(RoundedCornerShape(14.dp))
+                                        .border(1.5.dp, GoldAccent, RoundedCornerShape(14.dp))
+                                )
+                            }
+                            Button(
+                                onClick = {
+                                    bgPhotoPicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
+                                },
+                                modifier = Modifier.weight(1f).heightIn(min = 48.dp).testTag("pick_bg_photo_btn"),
+                                shape = RoundedCornerShape(14.dp)
+                            ) {
+                                Icon(Icons.Filled.PhotoLibrary, contentDescription = null, modifier = Modifier.size(18.dp))
+                                Spacer(Modifier.width(6.dp))
+                                Text(if (isBn) "গ্যালারি থেকে ছবি বাছুন" else "Choose Wallpaper")
+                            }
+                            if (set.customBgPhotoPath != null) {
+                                IconButton(
+                                    onClick = { vm.setCustomBgPhoto(null) },
+                                    modifier = Modifier.testTag("clear_bg_photo_btn")
+                                ) {
+                                    Icon(Icons.Filled.DeleteOutline, contentDescription = "Remove wallpaper", tint = fc.expense)
+                                }
+                            }
+                        }
+                    }
+
+                    // Blur Intensity Slider & Glass Opacity Slider
+                    Text(
+                        "${if (isBn) "ব্লার ইন্টেনসিটি" else "Blur Intensity"}: ${set.blurIntensity} dp",
+                        style = MaterialTheme.typography.labelLarge
+                    )
+                    Slider(
+                        value = set.blurIntensity.toFloat(),
+                        onValueChange = { vm.setBlurIntensity(it.toInt()) },
+                        valueRange = 0f..40f,
+                        modifier = Modifier.testTag("slider_blur_intensity")
+                    )
+
+                    Text(
+                        "${if (isBn) "গ্লাস স্বচ্ছতা (Opacity)" else "Glass Card Opacity"}: ${set.glassOpacityPercent}%",
+                        style = MaterialTheme.typography.labelLarge
+                    )
+                    Slider(
+                        value = set.glassOpacityPercent.toFloat(),
+                        onValueChange = { vm.setGlassOpacity(it.toInt()) },
+                        valueRange = 45f..95f,
+                        modifier = Modifier.testTag("slider_glass_opacity")
+                    )
+
                     Text(if (isBn) "অ্যাকসেন্ট রঙ" else "Accent Color", style = MaterialTheme.typography.labelLarge)
-                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        AppAccent.entries.forEach { acc ->
+                    LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        items(AppAccent.entries) { acc ->
                             FilterChip(
                                 selected = set.accent == acc,
                                 onClick = { vm.setAccent(acc) },
@@ -94,6 +298,7 @@ fun SettingsScreen(
                             )
                         }
                     }
+
                     Text("${if (isBn) "ফন্টের আকার" else "Font Size"}: ${set.fontScalePercent}%", style = MaterialTheme.typography.labelLarge)
                     Slider(
                         value = set.fontScalePercent.toFloat(),
@@ -104,9 +309,99 @@ fun SettingsScreen(
                 }
             }
 
-            // Dashboard Customization
+            // 3. Complete Security Lock Modes (OFF, PIN, Biometric, PIN + Biometric)
             item {
-                SettingsGroup(if (isBn) "ড্যাশবোর্ড কাস্টমাইজেশন" else "Dashboard Cards") {
+                val hasPin = !set.pinHash.isNullOrBlank()
+                SettingsGlassGroup(if (isBn) "নিরাপত্তা ও লক সিস্টেম" else "Security & Lock System") {
+                    val modes = listOf(
+                        Triple(LockMode.OFF, if (isBn) "বন্ধ" else "OFF", Icons.Filled.LockOpen),
+                        Triple(LockMode.PIN, "PIN", Icons.Filled.Pin),
+                        Triple(LockMode.BIOMETRIC, if (isBn) "বায়োমেট্রিক" else "Biometric", Icons.Filled.Fingerprint),
+                        Triple(LockMode.PIN_AND_BIOMETRIC, if (isBn) "PIN + বায়ো" else "PIN + Bio", Icons.Filled.Security)
+                    )
+                    modes.chunked(2).forEach { pair ->
+                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            pair.forEach { (mode, label, icon) ->
+                                val selected = set.lockMode == mode
+                                Surface(
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .heightIn(min = 50.dp)
+                                        .clip(RoundedCornerShape(14.dp))
+                                        .clickable {
+                                            when (mode) {
+                                                LockMode.OFF -> vm.setLockMode(LockMode.OFF)
+                                                LockMode.PIN -> {
+                                                    if (!hasPin) {
+                                                        pendingLockModeAfterPin = LockMode.PIN
+                                                        showPinDialog = true
+                                                    } else vm.setLockMode(LockMode.PIN)
+                                                }
+                                                LockMode.BIOMETRIC -> {
+                                                    if (!bioAvail) {
+                                                        vm.showToast(if (isBn) "এই ডিভাইসে বায়োমেট্রিক সক্রিয় নেই" else "Biometrics not enrolled on this device")
+                                                    } else vm.setLockMode(LockMode.BIOMETRIC)
+                                                }
+                                                LockMode.PIN_AND_BIOMETRIC -> {
+                                                    if (!bioAvail) {
+                                                        vm.showToast(if (isBn) "এই ডিভাইসে বায়োমেট্রিক সক্রিয় নেই" else "Biometrics not enrolled on this device")
+                                                    } else if (!hasPin) {
+                                                        pendingLockModeAfterPin = LockMode.PIN_AND_BIOMETRIC
+                                                        showPinDialog = true
+                                                    } else vm.setLockMode(LockMode.PIN_AND_BIOMETRIC)
+                                                }
+                                            }
+                                        }
+                                        .testTag("lock_mode_${mode.name}"),
+                                    shape = RoundedCornerShape(14.dp),
+                                    color = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f),
+                                    border = BorderStroke(
+                                        1.dp,
+                                        if (selected) GoldAccent else MaterialTheme.colorScheme.outline.copy(alpha = 0.25f)
+                                    )
+                                ) {
+                                    Row(
+                                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                    ) {
+                                        Icon(icon, contentDescription = label, tint = if (selected) GoldLight else MaterialTheme.colorScheme.primary, modifier = Modifier.size(20.dp))
+                                        Text(
+                                            label,
+                                            style = MaterialTheme.typography.labelLarge,
+                                            fontWeight = FontWeight.Bold,
+                                            color = if (selected) Color.White else MaterialTheme.colorScheme.onSurface
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    HorizontalDivider(color = MaterialTheme.colorScheme.outline.copy(alpha = 0.25f))
+                    SettingsClickRow3D(
+                        icon = Icons.Filled.Password,
+                        topColor = RoyalBlueBright,
+                        bottomColor = RoyalBlue,
+                        title = if (isBn) "৪-সংখ্যার PIN পরিবর্তন / সেট করুন" else "Set / Change 4-Digit PIN",
+                        subtitle = if (hasPin) (if (isBn) "PIN সেট করা আছে" else "PIN is configured") else (if (isBn) "কোনো PIN সেট করা নেই" else "No PIN set yet")
+                    ) {
+                        pendingLockModeAfterPin = null
+                        showPinDialog = true
+                    }
+                    SettingsClickRow3D(
+                        icon = Icons.Filled.NotificationsActive,
+                        topColor = GoldLight,
+                        bottomColor = GoldDeep,
+                        title = s.remindersTitle,
+                        subtitle = if (set.remindersEnabled) "ON" else "OFF"
+                    ) { onNavigate(Routes.REMINDERS) }
+                }
+            }
+
+            // 4. Dashboard Customization
+            item {
+                SettingsGlassGroup(if (isBn) "ড্যাশবোর্ড কাস্টমাইজেশন" else "Dashboard Cards") {
                     SettingsToggleRow(s.monthlyTrend, set.showChartsOnDashboard) { vm.toggleDashboardCard("charts", it) }
                     SettingsToggleRow(s.savingsProgress, set.showSavingsOnDashboard) { vm.toggleDashboardCard("savings", it) }
                     SettingsToggleRow(s.budgetProgress, set.showBudgetOnDashboard) { vm.toggleDashboardCard("budget", it) }
@@ -117,39 +412,23 @@ fun SettingsScreen(
                 }
             }
 
-            // Security
+            // 5. Data, Backup & Storage
             item {
-                SettingsGroup(if (isBn) "নিরাপত্তা (সম্পূর্ণ অফলাইন)" else "Security (Local)") {
-                    val hasPin = !set.pinHash.isNullOrBlank()
-                    SettingsClickRow(
-                        Icons.Filled.Pin,
-                        if (isBn) "অ্যাপ পিন লক" else "App PIN Lock",
-                        if (hasPin) (if (isBn) "সক্রিয় (পরিবর্তন বা বন্ধ করুন)" else "Enabled (tap to change/disable)") else (if (isBn) "বন্ধ" else "Disabled")
-                    ) { showPinDialog = true }
-                    val bioAvail = remember { SecurityManager.isBiometricAvailable(context) }
-                    SettingsToggleRow(
-                        if (isBn) "বায়োমেট্রিক আনলক" else "Biometric Unlock",
-                        set.biometricEnabled
-                    ) { enabled ->
-                        if (enabled && (!hasPin || !bioAvail)) {
-                            vm.showToast(if (isBn) "প্রথমে পিন সেট করুন এবং বায়োমেট্রিক সক্রিয় থাকতে হবে" else "Set a PIN first and ensure device biometrics are enrolled")
-                        } else {
-                            vm.setBiometric(enabled)
-                        }
-                    }
-                    SettingsClickRow(Icons.Filled.NotificationsActive, s.remindersTitle, if (set.remindersEnabled) "ON" else "OFF") {
-                        onNavigate(Routes.REMINDERS)
-                    }
-                }
-            }
-
-            // Data, Backup & Storage
-            item {
-                SettingsGroup(if (isBn) "ডেটা, ব্যাকআপ ও স্টোরেজ" else "Data, Backup & Storage") {
-                    SettingsClickRow(Icons.Filled.Backup, s.backupTitle, if (isBn) "ZIP ব্যাকআপ ও রিস্টোর" else "SAF ZIP backup & restore") {
-                        onNavigate(Routes.BACKUP)
-                    }
-                    SettingsClickRow(Icons.Filled.FileDownload, if (isBn) "সব ডেটা এক্সপোর্ট (CSV)" else "Export All Data (CSV)", "${state.transactions.size} transactions") {
+                SettingsGlassGroup(if (isBn) "ডেটা, ব্যাকআপ ও স্টোরেজ" else "Data, Backup & Storage") {
+                    SettingsClickRow3D(
+                        icon = Icons.Filled.Backup,
+                        topColor = Color(0xFF34D399),
+                        bottomColor = Color(0xFF047857),
+                        title = s.backupTitle,
+                        subtitle = if (isBn) "ZIP ব্যাকআপ ও রিস্টোর" else "SAF ZIP backup & restore"
+                    ) { onNavigate(Routes.BACKUP) }
+                    SettingsClickRow3D(
+                        icon = Icons.Filled.FileDownload,
+                        topColor = Color(0xFF818CF8),
+                        bottomColor = Color(0xFF3730A3),
+                        title = if (isBn) "সব ডেটা এক্সপোর্ট (CSV)" else "Export All Data (CSV)",
+                        subtitle = "${state.transactions.size} transactions"
+                    ) {
                         val m = state.dashboard
                         vm.exportReport(
                             "CSV",
@@ -167,21 +446,49 @@ fun SettingsScreen(
                             )
                         )
                     }
-                    SettingsClickRow(Icons.Filled.Storage, if (isBn) "স্টোরেজ ম্যানেজার" else "Storage Manager", "Receipts: ${attachKb} KB • Exports: ${exportKb} KB") {
+                    SettingsClickRow3D(
+                        icon = Icons.Filled.Storage,
+                        topColor = Color(0xFFFB923C),
+                        bottomColor = Color(0xFFC2410C),
+                        title = if (isBn) "স্টোরেজ ম্যানেজার" else "Storage Manager",
+                        subtitle = "Receipts: ${attachKb} KB • Exports: ${exportKb} KB"
+                    ) {
                         val cleared = vm.storage.clearExportsAndCache() / 1024L
                         vm.showToast(if (isBn) "$cleared KB ক্যাশ পরিষ্কার হয়েছে" else "Cleared $cleared KB temp exports")
                     }
-                    SettingsClickRow(Icons.Filled.DeleteForever, if (isBn) "অ্যাপ রিসেট করুন" else "Reset Application", if (isBn) "সব লোকাল ডেটা মুছে ফেলুন" else "Erase all local records", titleColor = fc.expense) {
-                        showResetDialog = true
-                    }
+                    SettingsClickRow3D(
+                        icon = Icons.Filled.DeleteForever,
+                        topColor = Color(0xFFFB7185),
+                        bottomColor = Color(0xFFBE123C),
+                        title = if (isBn) "অ্যাপ রিসেট করুন" else "Reset Application",
+                        subtitle = if (isBn) "সব লোকাল ডেটা মুছে ফেলুন" else "Erase all local records",
+                        titleColor = fc.expense
+                    ) { showResetDialog = true }
                 }
             }
 
-            // About & Privacy
+            // 6. Developer Identity Card (HK IT LAB • Md.Kibriya • +8801616776254 clickable + copy)
             item {
-                SettingsGroup(if (isBn) "তথ্য ও গোপনীয়তা" else "About & Privacy") {
-                    SettingsClickRow(Icons.Filled.Info, if (isBn) "অ্যাপ সম্পর্কে" else "About NoteBook Mini", "v1.0.0 • Ultimate Edition") { showAboutDialog = true }
-                    SettingsClickRow(Icons.Filled.PrivacyTip, if (isBn) "গোপনীয়তা নীতি" else "Privacy Policy", s.offlineBadge) { showPrivacyDialog = true }
+                DeveloperInfoCard(onCopied = { vm.showToast(it) })
+            }
+
+            // 7. About, Privacy Policy, Terms & FAQ Hub
+            item {
+                SettingsGlassGroup(if (isBn) "অ্যাপ তথ্য, নীতিমালা ও FAQ" else "About, Legal & FAQ") {
+                    SettingsClickRow3D(
+                        icon = Icons.Filled.Info,
+                        topColor = RoyalBlueBright,
+                        bottomColor = RoyalBlue,
+                        title = if (isBn) "অ্যাপ সম্পর্কে (About)" else "About NoteBook Mini",
+                        subtitle = "Version 2.0.1 • Glass Edition"
+                    ) { onNavigate(Routes.LEGAL_INFO) }
+                    SettingsClickRow3D(
+                        icon = Icons.Filled.PrivacyTip,
+                        topColor = Color(0xFF2DD4BF),
+                        bottomColor = Color(0xFF0F766E),
+                        title = if (isBn) "গোপনীয়তা নীতি, শর্তাবলী ও FAQ" else "Privacy Policy, Terms & FAQ",
+                        subtitle = s.offlineBadge
+                    ) { onNavigate(Routes.LEGAL_INFO) }
                 }
             }
         }
@@ -190,7 +497,7 @@ fun SettingsScreen(
     if (showPinDialog) {
         var newPin by remember { mutableStateOf("") }
         AlertDialog(
-            onDismissRequest = { showPinDialog = false },
+            onDismissRequest = { showPinDialog = false; pendingLockModeAfterPin = null },
             title = { Text(if (isBn) "৪-সংখ্যার পিন সেট করুন" else "Set 4-Digit App PIN") },
             text = {
                 OutlinedTextField(
@@ -205,8 +512,16 @@ fun SettingsScreen(
             confirmButton = {
                 Button(onClick = {
                     if (newPin.length == 4) {
-                        vm.setPin(newPin)
+                        val nextMode = pendingLockModeAfterPin ?: when (set.lockMode) {
+                            LockMode.BIOMETRIC -> LockMode.PIN_AND_BIOMETRIC
+                            LockMode.OFF -> LockMode.PIN
+                            else -> set.lockMode
+                        }
+                        val keepBio = nextMode == LockMode.PIN_AND_BIOMETRIC
+                        vm.setPin(newPin, keepBiometric = keepBio)
+                        vm.setLockMode(nextMode)
                         vm.showToast(if (isBn) "পিন সক্রিয় হয়েছে" else "PIN enabled")
+                        pendingLockModeAfterPin = null
                         showPinDialog = false
                     }
                 }) { Text(s.save) }
@@ -215,12 +530,15 @@ fun SettingsScreen(
                 Row {
                     if (!set.pinHash.isNullOrBlank()) {
                         TextButton(onClick = {
-                            vm.setPin(null)
+                            val keepBio = set.lockMode == LockMode.PIN_AND_BIOMETRIC
+                            vm.setPin(null, keepBiometric = keepBio)
+                            vm.setLockMode(if (keepBio) LockMode.BIOMETRIC else LockMode.OFF)
                             vm.showToast(if (isBn) "পিন বন্ধ হয়েছে" else "PIN disabled")
+                            pendingLockModeAfterPin = null
                             showPinDialog = false
                         }) { Text(if (isBn) "বন্ধ করুন" else "Disable", color = fc.expense) }
                     }
-                    TextButton(onClick = { showPinDialog = false }) { Text(s.cancel) }
+                    TextButton(onClick = { showPinDialog = false; pendingLockModeAfterPin = null }) { Text(s.cancel) }
                 }
             }
         )
@@ -243,34 +561,38 @@ fun SettingsScreen(
             dismissButton = { TextButton(onClick = { showResetDialog = false }) { Text(s.cancel) } }
         )
     }
+}
 
-    if (showAboutDialog) {
-        AlertDialog(
-            onDismissRequest = { showAboutDialog = false },
-            title = { Text("NoteBook Mini – Ultimate Edition") },
-            text = { Text("${s.tagline}\n${s.taglineBottom}\n\nVersion: 1.0.0\n100% Offline • No Account • No Cloud • No Ads") },
-            confirmButton = { TextButton(onClick = { showAboutDialog = false }) { Text(s.close) } }
-        )
-    }
+private fun swatchFor(preset: BgColorPreset): List<Color> = when (preset) {
+    BgColorPreset.ROYAL_OCEAN -> listOf(Color(0xFF1E6CE0), Color(0xFFFFD54F))
+    BgColorPreset.AURORA_GOLD -> listOf(Color(0xFF26A69A), Color(0xFFFFC107))
+    BgColorPreset.PEARL_FROST -> listOf(Color(0xFFCFD9EE), Color(0xFFE9D8FD))
+    BgColorPreset.SUNSET_CORAL -> listOf(Color(0xFFFF7E5F), Color(0xFFFEB47B))
+    BgColorPreset.EMERALD_MIST -> listOf(Color(0xFF00B894), Color(0xFF74B9FF))
+    BgColorPreset.MIDNIGHT_SAPPHIRE -> listOf(Color(0xFF0D2D6B), Color(0xFF7E57C2))
+}
 
-    if (showPrivacyDialog) {
-        AlertDialog(
-            onDismissRequest = { showPrivacyDialog = false },
-            title = { Text(if (isBn) "গোপনীয়তা নীতি" else "Privacy Policy") },
-            text = {
-                Text(
-                    if (isBn) "NoteBook Mini সম্পূর্ণ অফলাইনে কাজ করে। আপনার কোনো তথ্য কোনো সার্ভারে পাঠানো হয় না, কোনো লগইন নেই এবং কোনো ট্র্যাকার নেই। সমস্ত হিসাব ও ছবি শুধুমাত্র আপনার ফোনের নিরাপদ লোকাল স্টোরেজে থাকে।"
-                    else "NoteBook Mini operates 100% offline. No data is ever transmitted to any server, cloud, or third party. All records and receipt images stay strictly inside your device's private storage."
-                )
-            },
-            confirmButton = { TextButton(onClick = { showPrivacyDialog = false }) { Text(s.close) } }
-        )
-    }
+private fun presetLabel(preset: BgColorPreset, isBn: Boolean): String = when (preset) {
+    BgColorPreset.ROYAL_OCEAN -> if (isBn) "রয়্যাল" else "Ocean"
+    BgColorPreset.AURORA_GOLD -> if (isBn) "অরোরা" else "Aurora"
+    BgColorPreset.PEARL_FROST -> if (isBn) "পার্ল" else "Pearl"
+    BgColorPreset.SUNSET_CORAL -> if (isBn) "সানসেট" else "Sunset"
+    BgColorPreset.EMERALD_MIST -> if (isBn) "পান্না" else "Emerald"
+    BgColorPreset.MIDNIGHT_SAPPHIRE -> if (isBn) "স্যাফায়ার" else "Sapphire"
+}
+
+private fun textureLabel(tex: BgTexturePreset, isBn: Boolean): String = when (tex) {
+    BgTexturePreset.SILK_MESH -> if (isBn) "সিল্ক মেশ" else "Silk Mesh"
+    BgTexturePreset.SOFT_WAVES -> if (isBn) "সফট ওয়েভ" else "Soft Waves"
+    BgTexturePreset.DOT_GRID -> if (isBn) "ডট গ্রিড" else "Dot Grid"
+    BgTexturePreset.GLASS_LINES -> if (isBn) "গ্লাস লাইন" else "Glass Lines"
+    BgTexturePreset.AURORA_BLOOM -> if (isBn) "অরোরা ব্লুম" else "Aurora Bloom"
+    BgTexturePreset.STAR_DUST -> if (isBn) "স্টার ডাস্ট" else "Star Dust"
 }
 
 @Composable
-private fun SettingsGroup(title: String, content: @Composable ColumnScope.() -> Unit) {
-    Card(shape = RoundedCornerShape(18.dp), colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)) {
+private fun SettingsGlassGroup(title: String, content: @Composable ColumnScope.() -> Unit) {
+    GlassCard(modifier = Modifier.fillMaxWidth(), cornerRadius = 24.dp) {
         Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
             Text(title, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.primary)
             content()
@@ -279,24 +601,38 @@ private fun SettingsGroup(title: String, content: @Composable ColumnScope.() -> 
 }
 
 @Composable
-private fun SettingsClickRow(
+private fun SettingsClickRow3D(
     icon: androidx.compose.ui.graphics.vector.ImageVector,
+    topColor: Color,
+    bottomColor: Color,
     title: String,
     subtitle: String,
     titleColor: Color = MaterialTheme.colorScheme.onSurface,
     onClick: () -> Unit
 ) {
     Row(
-        modifier = Modifier.fillMaxWidth().clickable(onClick = onClick).padding(vertical = 6.dp),
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(14.dp))
+            .clickable(onClick = onClick)
+            .padding(vertical = 6.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
-        Icon(icon, null, tint = titleColor, modifier = Modifier.size(22.dp))
+        Icon3DBadge(
+            icon = icon,
+            topColor = topColor,
+            bottomColor = bottomColor,
+            contentDescription = title,
+            size = 38.dp,
+            iconSize = 19.dp,
+            cornerRadius = 12.dp
+        )
         Spacer(Modifier.width(12.dp))
         Column(Modifier.weight(1f)) {
             Text(title, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.SemiBold, color = titleColor)
             Text(subtitle, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
-        Icon(Icons.Filled.ChevronRight, null, tint = MaterialTheme.colorScheme.onSurfaceVariant)
+        Icon(Icons.Filled.ChevronRight, contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant)
     }
 }
 

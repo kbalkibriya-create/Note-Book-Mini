@@ -12,12 +12,14 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.example.core.DateUtil
 import com.example.core.Money
 import com.example.export.ReportExportRequest
 import com.example.ui.components.CategoryPieChart
+import com.example.ui.components.GlassCard
 import com.example.ui.components.NoteBookTopBar
 import com.example.ui.i18n.LocalStrings
 import com.example.ui.navigation.Routes
@@ -68,6 +70,7 @@ fun MonthlyReportScreen(
     }
 
     Scaffold(
+        containerColor = Color.Transparent,
         topBar = {
             NoteBookTopBar(
                 title = s.monthlyReportTitle,
@@ -80,8 +83,8 @@ fun MonthlyReportScreen(
         }
     ) { pad ->
         LazyColumn(
-            modifier = Modifier.fillMaxSize().padding(pad).background(MaterialTheme.colorScheme.background),
-            contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 104.dp),
+            modifier = Modifier.fillMaxSize().padding(pad).background(Color.Transparent),
+            contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 112.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
             // Year & Month Selector
@@ -104,7 +107,7 @@ fun MonthlyReportScreen(
 
             // Closing Balance Formula Breakdown Card
             item {
-                Card(shape = RoundedCornerShape(18.dp), colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)) {
+                GlassCard(modifier = Modifier.fillMaxWidth(), cornerRadius = 22.dp) {
                     Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         Text("${DateUtil.monthName(selectedMonth, isBn)} $selectedYear", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
                         ReportRow(s.openingBalance, fmt(summary.openingBalanceMinor))
@@ -119,7 +122,7 @@ fun MonthlyReportScreen(
 
             // Module Breakdown
             item {
-                Card(shape = RoundedCornerShape(18.dp), colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)) {
+                GlassCard(modifier = Modifier.fillMaxWidth(), cornerRadius = 22.dp) {
                     Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         Text(if (isBn) "মডিউলভিত্তিক হিসাব" else "Module Breakdown", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
                         ReportRow(s.rentTitle, fmt(summary.rentPaidMinor))
@@ -140,7 +143,7 @@ fun MonthlyReportScreen(
                 var showExpenseCats by remember { mutableStateOf(true) }
                 val activeList = if (showExpenseCats) summary.expenseByCategory else summary.incomeByCategory
                 val activeTotal = if (showExpenseCats) summary.expenseMinor else summary.incomeMinor
-                Card(shape = RoundedCornerShape(18.dp), colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)) {
+                GlassCard(modifier = Modifier.fillMaxWidth(), cornerRadius = 22.dp) {
                     Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                         Row(
                             modifier = Modifier.fillMaxWidth(),

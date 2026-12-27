@@ -35,6 +35,7 @@ import com.example.core.Money
 import com.example.data.db.CurrencyEntity
 import com.example.data.db.TransactionEntity
 import com.example.data.db.TxType
+import com.example.data.prefs.AppThemeMode
 import com.example.ui.i18n.LocalStrings
 import com.example.ui.theme.LocalFinanceColors
 import java.io.File
@@ -46,11 +47,13 @@ fun NoteBookTopBar(
     onBack: (() -> Unit)? = null,
     actions: @Composable RowScope.() -> Unit = {}
 ) {
+    val isDark = LocalGlassSettings.current.themeMode != AppThemeMode.LIGHT
     TopAppBar(
         title = {
             Text(
                 text = title,
                 style = MaterialTheme.typography.titleLarge,
+                fontWeight = FontWeight.Bold,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis
             )
@@ -64,8 +67,8 @@ fun NoteBookTopBar(
         },
         actions = actions,
         colors = TopAppBarDefaults.topAppBarColors(
-            containerColor = MaterialTheme.colorScheme.surface,
-            titleContentColor = MaterialTheme.colorScheme.onSurface
+            containerColor = if (isDark) Color(0xFF0E1A30).copy(alpha = 0.65f) else Color.White.copy(alpha = 0.58f),
+            titleContentColor = MaterialTheme.colorScheme.onBackground
         )
     )
 }
@@ -168,14 +171,12 @@ fun TransactionRowCard(
     val sym = currency?.symbol ?: tx.currencyCode
     val dec = currency?.decimalDigits ?: 2
 
-    Card(
+    GlassCard(
         modifier = modifier
             .fillMaxWidth()
-            .clickable(onClick = onClick)
             .testTag("tx_row_${tx.id}"),
-        shape = RoundedCornerShape(14.dp),
-        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-        elevation = CardDefaults.cardElevation(defaultElevation = 1.dp)
+        cornerRadius = 18.dp,
+        onClick = onClick
     ) {
         Row(
             modifier = Modifier
@@ -183,14 +184,15 @@ fun TransactionRowCard(
                 .padding(horizontal = 14.dp, vertical = 12.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            Box(
-                modifier = Modifier
-                    .size(42.dp)
-                    .background(bgColor, CircleShape),
-                contentAlignment = Alignment.Center
-            ) {
-                Icon(icon, contentDescription = tx.type, tint = accentColor, modifier = Modifier.size(20.dp))
-            }
+            Icon3DBadge(
+                icon = icon,
+                topColor = accentColor.copy(alpha = 0.85f),
+                bottomColor = accentColor,
+                contentDescription = tx.type,
+                size = 42.dp,
+                iconSize = 20.dp,
+                cornerRadius = 13.dp
+            )
             Spacer(Modifier.width(12.dp))
             Column(modifier = Modifier.weight(1f)) {
                 Text(

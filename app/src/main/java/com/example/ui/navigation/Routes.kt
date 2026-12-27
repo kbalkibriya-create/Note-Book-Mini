@@ -40,6 +40,7 @@ object Routes {
     const val SEARCH = "search"
     const val REMINDERS = "reminders"
     const val BACKUP = "backup"
+    const val LEGAL_INFO = "legal_info"
 
     fun editTx(type: String, txId: Long = 0L) = "tx_editor/$type?txId=$txId"
     fun txDetail(txId: Long) = "tx_detail/$txId"

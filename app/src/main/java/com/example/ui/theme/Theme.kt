@@ -65,12 +65,14 @@ fun NoteBookMiniTheme(
         AppAccent.EMERALD_GOLD -> EmeraldPrimary
         AppAccent.SAPPHIRE_AMBER -> SapphirePrimary
         AppAccent.CRIMSON_GOLD -> CrimsonPrimary
+        AppAccent.VIOLET_GLASS -> Color(0xFF5E35B1)
     }
     val secondary = when (accent) {
         AppAccent.ROYAL_BLUE -> DeepNavyMid
         AppAccent.EMERALD_GOLD -> EmeraldSecondary
         AppAccent.SAPPHIRE_AMBER -> DeepNavy
         AppAccent.CRIMSON_GOLD -> CrimsonSecondary
+        AppAccent.VIOLET_GLASS -> Color(0xFF311B92)
     }
 
     val isDark = themeMode != AppThemeMode.LIGHT
@@ -88,7 +90,7 @@ fun NoteBookMiniTheme(
             onTertiary = DeepNavy,
             tertiaryContainer = GoldSoft,
             onTertiaryContainer = GoldDeep,
-            background = LightBackground,
+            background = Color.Transparent,
             onBackground = LightOnSurface,
             surface = LightSurface,
             onSurface = LightOnSurface,
@@ -110,7 +112,7 @@ fun NoteBookMiniTheme(
             onSecondaryContainer = GoldLight,
             tertiary = GoldAccent,
             onTertiary = DeepNavy,
-            background = DarkBackground,
+            background = Color.Transparent,
             onBackground = DarkOnSurface,
             surface = DarkSurface,
             onSurface = DarkOnSurface,
@@ -132,7 +134,7 @@ fun NoteBookMiniTheme(
             onSecondaryContainer = GoldLight,
             tertiary = GoldAccent,
             onTertiary = Color.Black,
-            background = AmoledBackground,
+            background = Color.Transparent,
             onBackground = DarkOnSurface,
             surface = AmoledSurface,
             onSurface = DarkOnSurface,

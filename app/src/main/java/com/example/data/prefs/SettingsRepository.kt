@@ -15,17 +15,28 @@ import kotlinx.coroutines.flow.map
 private val Context.settingsDataStore: DataStore<Preferences> by preferencesDataStore(name = "notebook_mini_prefs")
 
 enum class AppThemeMode { LIGHT, DARK, AMOLED }
-enum class AppAccent { ROYAL_BLUE, EMERALD_GOLD, SAPPHIRE_AMBER, CRIMSON_GOLD }
+enum class AppAccent { ROYAL_BLUE, EMERALD_GOLD, SAPPHIRE_AMBER, CRIMSON_GOLD, VIOLET_GLASS }
+enum class LockMode { OFF, PIN, BIOMETRIC, PIN_AND_BIOMETRIC }
+enum class BgStyle { GRADIENT, TEXTURE, PHOTO }
+enum class BgColorPreset { ROYAL_OCEAN, AURORA_GOLD, PEARL_FROST, SUNSET_CORAL, EMERALD_MIST, MIDNIGHT_SAPPHIRE }
+enum class BgTexturePreset { SILK_MESH, SOFT_WAVES, DOT_GRID, GLASS_LINES, AURORA_BLOOM, STAR_DUST }
 
 data class UserSettings(
-    val language: String = "bn", // "bn" or "en"
-    val baseCurrency: String = "BDT",
+    val language: String = "bn", // Default: বাংলা
+    val baseCurrency: String = "BDT", // Default: ৳ BDT
     val defaultCountry: String = "BD",
     val useBengaliDigits: Boolean = true,
     val dateFormat: String = "dd MMM yyyy",
-    val themeMode: AppThemeMode = AppThemeMode.LIGHT,
+    val themeMode: AppThemeMode = AppThemeMode.LIGHT, // Default: Light
     val accent: AppAccent = AppAccent.ROYAL_BLUE,
-    val fontScalePercent: Int = 100, // 90, 100, 110, 120
+    val bgStyle: BgStyle = BgStyle.GRADIENT,
+    val bgColorPreset: BgColorPreset = BgColorPreset.ROYAL_OCEAN,
+    val bgTexturePreset: BgTexturePreset = BgTexturePreset.SILK_MESH,
+    val customBgPhotoPath: String? = null,
+    val blurIntensity: Int = 22, // 0..40 dp
+    val glassOpacityPercent: Int = 72, // 45..95
+    val fontScalePercent: Int = 100, // 85..120
+    val lockMode: LockMode = LockMode.OFF,
     val pinHash: String? = null,
     val pinSalt: String? = null,
     val biometricEnabled: Boolean = false,
@@ -39,7 +50,7 @@ data class UserSettings(
     val showSavingsOnDashboard: Boolean = true,
     val showCurrencyBalancesOnDashboard: Boolean = true,
     val showPendingRentOnDashboard: Boolean = true,
-    val onlineRatesEnabled: Boolean = false // Strictly disabled by default per offline rules
+    val onlineRatesEnabled: Boolean = false
 )
 
 class SettingsRepository(private val context: Context) {
@@ -52,7 +63,14 @@ class SettingsRepository(private val context: Context) {
         val DATE_FORMAT = stringPreferencesKey("date_format")
         val THEME_MODE = stringPreferencesKey("theme_mode")
         val ACCENT = stringPreferencesKey("accent")
+        val BG_STYLE = stringPreferencesKey("bg_style")
+        val BG_COLOR = stringPreferencesKey("bg_color_preset")
+        val BG_TEXTURE = stringPreferencesKey("bg_texture_preset")
+        val BG_PHOTO = stringPreferencesKey("custom_bg_photo_path")
+        val BLUR_INTENSITY = intPreferencesKey("blur_intensity")
+        val GLASS_OPACITY = intPreferencesKey("glass_opacity_percent")
         val FONT_SCALE = intPreferencesKey("font_scale_percent")
+        val LOCK_MODE = stringPreferencesKey("lock_mode")
         val PIN_HASH = stringPreferencesKey("pin_hash")
         val PIN_SALT = stringPreferencesKey("pin_salt")
         val BIOMETRIC = booleanPreferencesKey("biometric_enabled")
@@ -69,6 +87,17 @@ class SettingsRepository(private val context: Context) {
     }
 
     val settingsFlow: Flow<UserSettings> = context.settingsDataStore.data.map { p ->
+        val pinHash = p[Keys.PIN_HASH]
+        val bio = p[Keys.BIOMETRIC] ?: false
+        val rawLock = p[Keys.LOCK_MODE]
+        val lockMode = when {
+            rawLock != null -> runCatching { LockMode.valueOf(rawLock) }.getOrDefault(LockMode.OFF)
+            !pinHash.isNullOrBlank() && bio -> LockMode.PIN_AND_BIOMETRIC
+            !pinHash.isNullOrBlank() -> LockMode.PIN
+            bio -> LockMode.BIOMETRIC
+            else -> LockMode.OFF
+        }
+
         UserSettings(
             language = p[Keys.LANGUAGE] ?: "bn",
             baseCurrency = p[Keys.BASE_CURRENCY] ?: "BDT",
@@ -77,10 +106,17 @@ class SettingsRepository(private val context: Context) {
             dateFormat = p[Keys.DATE_FORMAT] ?: "dd MMM yyyy",
             themeMode = runCatching { AppThemeMode.valueOf(p[Keys.THEME_MODE] ?: "LIGHT") }.getOrDefault(AppThemeMode.LIGHT),
             accent = runCatching { AppAccent.valueOf(p[Keys.ACCENT] ?: "ROYAL_BLUE") }.getOrDefault(AppAccent.ROYAL_BLUE),
-            fontScalePercent = (p[Keys.FONT_SCALE] ?: 100).coerceIn(85, 130),
-            pinHash = p[Keys.PIN_HASH],
+            bgStyle = runCatching { BgStyle.valueOf(p[Keys.BG_STYLE] ?: "GRADIENT") }.getOrDefault(BgStyle.GRADIENT),
+            bgColorPreset = runCatching { BgColorPreset.valueOf(p[Keys.BG_COLOR] ?: "ROYAL_OCEAN") }.getOrDefault(BgColorPreset.ROYAL_OCEAN),
+            bgTexturePreset = runCatching { BgTexturePreset.valueOf(p[Keys.BG_TEXTURE] ?: "SILK_MESH") }.getOrDefault(BgTexturePreset.SILK_MESH),
+            customBgPhotoPath = p[Keys.BG_PHOTO],
+            blurIntensity = (p[Keys.BLUR_INTENSITY] ?: 22).coerceIn(0, 40),
+            glassOpacityPercent = (p[Keys.GLASS_OPACITY] ?: 72).coerceIn(45, 95),
+            fontScalePercent = (p[Keys.FONT_SCALE] ?: 100).coerceIn(85, 125),
+            lockMode = lockMode,
+            pinHash = pinHash,
             pinSalt = p[Keys.PIN_SALT],
-            biometricEnabled = p[Keys.BIOMETRIC] ?: false,
+            biometricEnabled = bio || lockMode == LockMode.BIOMETRIC || lockMode == LockMode.PIN_AND_BIOMETRIC,
             lockTimeoutSeconds = p[Keys.LOCK_TIMEOUT] ?: 60,
             lastBackgroundAtMs = p[Keys.LAST_BG] ?: 0L,
             remindersEnabled = p[Keys.REMINDERS] ?: true,
@@ -128,25 +164,86 @@ class SettingsRepository(private val context: Context) {
         context.settingsDataStore.edit { it[Keys.ACCENT] = accent.name }
     }
 
-    suspend fun setFontScalePercent(percent: Int) {
-        context.settingsDataStore.edit { it[Keys.FONT_SCALE] = percent.coerceIn(85, 130) }
+    suspend fun setBgStyle(style: BgStyle) {
+        context.settingsDataStore.edit { it[Keys.BG_STYLE] = style.name }
     }
 
-    suspend fun setPin(hash: String?, salt: String?) {
+    suspend fun setBgColorPreset(preset: BgColorPreset) {
+        context.settingsDataStore.edit {
+            it[Keys.BG_COLOR] = preset.name
+            it[Keys.BG_STYLE] = BgStyle.GRADIENT.name
+        }
+    }
+
+    suspend fun setBgTexturePreset(preset: BgTexturePreset) {
+        context.settingsDataStore.edit {
+            it[Keys.BG_TEXTURE] = preset.name
+            it[Keys.BG_STYLE] = BgStyle.TEXTURE.name
+        }
+    }
+
+    suspend fun setCustomBgPhoto(path: String?) {
+        context.settingsDataStore.edit {
+            if (path.isNullOrBlank()) {
+                it.remove(Keys.BG_PHOTO)
+                it[Keys.BG_STYLE] = BgStyle.GRADIENT.name
+            } else {
+                it[Keys.BG_PHOTO] = path
+                it[Keys.BG_STYLE] = BgStyle.PHOTO.name
+            }
+        }
+    }
+
+    suspend fun setBlurIntensity(blur: Int) {
+        context.settingsDataStore.edit { it[Keys.BLUR_INTENSITY] = blur.coerceIn(0, 40) }
+    }
+
+    suspend fun setGlassOpacity(percent: Int) {
+        context.settingsDataStore.edit { it[Keys.GLASS_OPACITY] = percent.coerceIn(45, 95) }
+    }
+
+    suspend fun setFontScalePercent(percent: Int) {
+        context.settingsDataStore.edit { it[Keys.FONT_SCALE] = percent.coerceIn(85, 125) }
+    }
+
+    suspend fun setLockMode(mode: LockMode) {
+        context.settingsDataStore.edit {
+            it[Keys.LOCK_MODE] = mode.name
+            it[Keys.BIOMETRIC] = (mode == LockMode.BIOMETRIC || mode == LockMode.PIN_AND_BIOMETRIC)
+            if (mode == LockMode.OFF) {
+                it.remove(Keys.PIN_HASH)
+                it.remove(Keys.PIN_SALT)
+            }
+        }
+    }
+
+    suspend fun setPin(hash: String?, salt: String?, keepBiometric: Boolean = false) {
         context.settingsDataStore.edit {
             if (hash == null || salt == null) {
                 it.remove(Keys.PIN_HASH)
                 it.remove(Keys.PIN_SALT)
-                it[Keys.BIOMETRIC] = false
+                it[Keys.LOCK_MODE] = if (keepBiometric) LockMode.BIOMETRIC.name else LockMode.OFF.name
+                it[Keys.BIOMETRIC] = keepBiometric
             } else {
                 it[Keys.PIN_HASH] = hash
                 it[Keys.PIN_SALT] = salt
+                it[Keys.LOCK_MODE] = if (keepBiometric) LockMode.PIN_AND_BIOMETRIC.name else LockMode.PIN.name
+                it[Keys.BIOMETRIC] = keepBiometric
             }
         }
     }
 
     suspend fun setBiometricEnabled(enabled: Boolean) {
-        context.settingsDataStore.edit { it[Keys.BIOMETRIC] = enabled }
+        context.settingsDataStore.edit {
+            it[Keys.BIOMETRIC] = enabled
+            val hasPin = !it[Keys.PIN_HASH].isNullOrBlank()
+            it[Keys.LOCK_MODE] = when {
+                enabled && hasPin -> LockMode.PIN_AND_BIOMETRIC.name
+                enabled && !hasPin -> LockMode.BIOMETRIC.name
+                !enabled && hasPin -> LockMode.PIN.name
+                else -> LockMode.OFF.name
+            }
+        }
     }
 
     suspend fun setLockTimeoutSeconds(seconds: Int) {

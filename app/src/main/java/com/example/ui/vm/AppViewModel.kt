@@ -228,7 +228,9 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
     init {
         viewModelScope.launch {
             settingsRepo.settingsFlow.first().let { s ->
-                if (!lockCheckedOnLaunch && !s.pinHash.isNullOrBlank()) {
+                val shouldLock = s.lockMode != com.example.data.prefs.LockMode.OFF &&
+                    (s.lockMode == com.example.data.prefs.LockMode.BIOMETRIC || !s.pinHash.isNullOrBlank())
+                if (!lockCheckedOnLaunch && shouldLock) {
                     _isLocked.value = true
                 }
                 lockCheckedOnLaunch = true
@@ -245,7 +247,9 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
     fun onAppForegrounded() {
         viewModelScope.launch {
             val s = settingsRepo.settingsFlow.first()
-            if (!s.pinHash.isNullOrBlank() && s.lastBackgroundAtMs > 0L) {
+            val shouldLock = s.lockMode != com.example.data.prefs.LockMode.OFF &&
+                (s.lockMode == com.example.data.prefs.LockMode.BIOMETRIC || !s.pinHash.isNullOrBlank())
+            if (shouldLock && s.lastBackgroundAtMs > 0L) {
                 val elapsedSec = (System.currentTimeMillis() - s.lastBackgroundAtMs) / 1000L
                 if (elapsedSec >= s.lockTimeoutSeconds) {
                     _isLocked.value = true
@@ -354,13 +358,36 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         settingsRepo.setUseBengaliDigits(use)
         repo.upsertAppSetting("bengali_digits", use.toString())
     }
-    fun setPin(pin: String?) = viewModelScope.launch {
-        if (pin.isNullOrBlank()) settingsRepo.setPin(null, null)
+    fun setPin(pin: String?, keepBiometric: Boolean = uiState.value.settings.biometricEnabled) = viewModelScope.launch {
+        if (pin.isNullOrBlank()) settingsRepo.setPin(null, null, keepBiometric)
         else {
             val (h, salt) = SecurityManager.hashPin(pin)
-            settingsRepo.setPin(h, salt)
+            settingsRepo.setPin(h, salt, keepBiometric)
         }
+        repo.upsertAppSetting("lock_mode", if (pin.isNullOrBlank()) (if (keepBiometric) "BIOMETRIC" else "OFF") else (if (keepBiometric) "PIN_AND_BIOMETRIC" else "PIN"))
     }
+    fun setLockMode(mode: com.example.data.prefs.LockMode) = viewModelScope.launch {
+        settingsRepo.setLockMode(mode)
+        repo.upsertAppSetting("lock_mode", mode.name)
+    }
+    fun setBgStyle(style: com.example.data.prefs.BgStyle) = viewModelScope.launch {
+        settingsRepo.setBgStyle(style)
+        repo.upsertAppSetting("bg_style", style.name)
+    }
+    fun setBgColorPreset(preset: com.example.data.prefs.BgColorPreset) = viewModelScope.launch {
+        settingsRepo.setBgColorPreset(preset)
+        repo.upsertAppSetting("bg_color_preset", preset.name)
+    }
+    fun setBgTexturePreset(preset: com.example.data.prefs.BgTexturePreset) = viewModelScope.launch {
+        settingsRepo.setBgTexturePreset(preset)
+        repo.upsertAppSetting("bg_texture_preset", preset.name)
+    }
+    fun setCustomBgPhoto(path: String?) = viewModelScope.launch {
+        settingsRepo.setCustomBgPhoto(path)
+        repo.upsertAppSetting("bg_style", if (path.isNullOrBlank()) "GRADIENT" else "PHOTO")
+    }
+    fun setBlurIntensity(blur: Int) = viewModelScope.launch { settingsRepo.setBlurIntensity(blur) }
+    fun setGlassOpacity(percent: Int) = viewModelScope.launch { settingsRepo.setGlassOpacity(percent) }
     fun setBiometric(enabled: Boolean) = viewModelScope.launch { settingsRepo.setBiometricEnabled(enabled) }
     fun setLockTimeout(sec: Int) = viewModelScope.launch { settingsRepo.setLockTimeoutSeconds(sec) }
     fun setRemindersEnabled(enabled: Boolean) = viewModelScope.launch { settingsRepo.setRemindersEnabled(enabled) }

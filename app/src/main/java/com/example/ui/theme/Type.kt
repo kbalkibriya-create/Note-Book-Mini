@@ -22,6 +22,9 @@ val PlusJakartaFamily = FontFamily(
     Font(R.font.plus_jakarta_sans, FontWeight.Bold)
 )
 
+/** Clean geometric font family ideal for Latin titles, currency amounts, and numeric stats. */
+val DisplayNumberFamily = PlusJakartaFamily
+
 fun buildNoteBookTypography(scale: Float = 1f): Typography {
     fun s(v: Float) = (v * scale).sp
     return Typography(

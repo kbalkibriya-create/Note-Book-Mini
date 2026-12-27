@@ -1,6 +1,5 @@
 package com.example.ui.screens
 
-import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -34,6 +33,7 @@ import androidx.compose.ui.unit.sp
 import com.example.R
 import com.example.core.DateUtil
 import com.example.core.Money
+import com.example.data.prefs.AppThemeMode
 import com.example.ui.components.*
 import com.example.ui.i18n.LocalStrings
 import com.example.ui.navigation.Routes
@@ -48,6 +48,8 @@ fun HomeDashboardScreen(
 ) {
     val s = LocalStrings.current
     val fc = LocalFinanceColors.current
+    val settings = LocalGlassSettings.current
+    val isDark = settings.themeMode != AppThemeMode.LIGHT
     val baseCur = state.baseCurrencyEntity
     val isBn = s.isBn
     val bnDigits = state.settings.useBengaliDigits
@@ -57,194 +59,218 @@ fun HomeDashboardScreen(
     val curMonthKey = remember { DateUtil.yearMonthKey(curY, curM) }
 
     val fmt = { minor: Long -> Money.format(minor, baseCur.symbol, baseCur.decimalDigits, bnDigits) }
-    var selectedChartTab by remember { mutableIntStateOf(0) } // 0 = Bar (Inc/Exp), 1 = Line (Income), 2 = Pie (Category)
+    var selectedChartTab by remember { mutableIntStateOf(0) }
 
     LazyColumn(
         modifier = modifier
             .fillMaxSize()
-            .background(MaterialTheme.colorScheme.background),
-        contentPadding = PaddingValues(bottom = 104.dp),
+            .background(Color.Transparent),
+        contentPadding = PaddingValues(bottom = 112.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp)
     ) {
-        // 1. Premium Royal Blue & Deep Navy Header with Official Logo + Date + Actions + Hero Balance
+        // 1. iOS Glass Header + Glossy Royal Blue & Gold Hero Balance Card
         item {
-            Box(
+            Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .background(
-                        Brush.verticalGradient(
-                            colors = listOf(fc.navyDeep, RoyalBlue, Color(0xFF1356B8))
-                        ),
-                        shape = RoundedCornerShape(bottomStart = 28.dp, bottomEnd = 28.dp)
-                    )
                     .statusBarsPadding()
-                    .padding(horizontal = 18.dp, vertical = 14.dp)
+                    .padding(start = 16.dp, end = 16.dp, top = 12.dp),
+                verticalArrangement = Arrangement.spacedBy(14.dp)
             ) {
-                Column(verticalArrangement = Arrangement.spacedBy(16.dp)) {
-                    // Top Row
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        verticalAlignment = Alignment.CenterVertically
+                // Top identity bar floating directly over blurred backdrop
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(50.dp)
+                            .background(Color.White.copy(alpha = if (isDark) 0.16f else 0.72f), RoundedCornerShape(16.dp))
+                            .border(1.2.dp, GoldAccent.copy(alpha = 0.75f), RoundedCornerShape(16.dp)),
+                        contentAlignment = Alignment.Center
                     ) {
                         Image(
                             painter = painterResource(R.drawable.logo_notebook_mini),
                             contentDescription = "NoteBook Mini Logo",
                             modifier = Modifier
-                                .size(46.dp)
+                                .size(42.dp)
                                 .clip(RoundedCornerShape(12.dp))
-                                .border(1.5.dp, GoldAccent, RoundedCornerShape(12.dp))
                         )
-                        Spacer(Modifier.width(12.dp))
-                        Column(modifier = Modifier.weight(1f)) {
-                            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                                Text(
-                                    text = "NoteBook Mini",
-                                    style = MaterialTheme.typography.titleLarge,
-                                    color = Color.White,
-                                    fontWeight = FontWeight.ExtraBold
-                                )
-                                Box(
-                                    modifier = Modifier
-                                        .background(GoldAccent, RoundedCornerShape(6.dp))
-                                        .padding(horizontal = 6.dp, vertical = 1.dp)
-                                ) {
-                                    Text(
-                                        text = baseCur.code,
-                                        style = MaterialTheme.typography.labelSmall,
-                                        color = DeepNavy,
-                                        fontWeight = FontWeight.Bold
-                                    )
-                                }
-                            }
-                            Text(
-                                text = "${DateUtil.dayOfWeekName(nowMs, isBn)} • ${DateUtil.formatDate(nowMs, "dd MMM yyyy", isBn)}",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = Color.White.copy(alpha = 0.85f),
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                        }
-                        IconButton(
-                            onClick = { onNavigate(Routes.SEARCH) },
-                            modifier = Modifier.testTag("dashboard_search_btn")
-                        ) {
-                            Icon(Icons.Filled.Search, contentDescription = s.searchTitle, tint = Color.White)
-                        }
-                        IconButton(
-                            onClick = { onNavigate(Routes.REMINDERS) },
-                            modifier = Modifier.testTag("dashboard_reminders_btn")
-                        ) {
-                            Icon(Icons.Outlined.Notifications, contentDescription = s.remindersTitle, tint = GoldLight)
-                        }
-                        IconButton(
-                            onClick = { onNavigate(Routes.SETTINGS) },
-                            modifier = Modifier.testTag("dashboard_settings_btn")
-                        ) {
-                            Icon(Icons.Outlined.Settings, contentDescription = s.settingsTitle, tint = Color.White)
-                        }
                     }
-
-                    // Hero Available Balance Card inside header
-                    Surface(
-                        modifier = Modifier.fillMaxWidth(),
-                        shape = RoundedCornerShape(20.dp),
-                        color = Color.White.copy(alpha = 0.11f),
-                        border = BorderStroke(1.dp, GoldAccent.copy(alpha = 0.45f))
-                    ) {
-                        Column(
-                            modifier = Modifier.padding(18.dp),
-                            verticalArrangement = Arrangement.spacedBy(12.dp)
+                    Spacer(Modifier.width(12.dp))
+                    Column(modifier = Modifier.weight(1f)) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
                         ) {
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.SpaceBetween,
-                                verticalAlignment = Alignment.CenterVertically
+                            Text(
+                                text = "NoteBook Mini",
+                                fontFamily = PlusJakartaFamily,
+                                style = MaterialTheme.typography.titleLarge,
+                                color = MaterialTheme.colorScheme.onBackground,
+                                fontWeight = FontWeight.ExtraBold
+                            )
+                            Box(
+                                modifier = Modifier
+                                    .background(GoldAccent, RoundedCornerShape(6.dp))
+                                    .padding(horizontal = 6.dp, vertical = 1.dp)
                             ) {
                                 Text(
-                                    text = s.availableBalance,
-                                    style = MaterialTheme.typography.labelLarge,
-                                    color = GoldLight
-                                )
-                                Box(
-                                    modifier = Modifier
-                                        .clip(RoundedCornerShape(50))
-                                        .background(Color.White.copy(alpha = 0.14f))
-                                        .clickable { onNavigate(Routes.CURRENCY) }
-                                        .padding(horizontal = 10.dp, vertical = 4.dp)
-                                ) {
-                                    Text(
-                                        text = "${baseCur.flagEmoji} ${s.offlineBadge}",
-                                        style = MaterialTheme.typography.labelSmall,
-                                        color = Color.White
-                                    )
-                                }
-                            }
-                            Text(
-                                text = fmt(m?.availableBalanceMinor ?: 0L),
-                                fontSize = 30.sp,
-                                fontWeight = FontWeight.ExtraBold,
-                                color = Color.White,
-                                modifier = Modifier.testTag("dashboard_available_balance")
-                            )
-                            HorizontalDivider(color = Color.White.copy(alpha = 0.18f))
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.spacedBy(12.dp)
-                            ) {
-                                HeroMiniMetric(
-                                    label = s.totalIncome,
-                                    value = fmt(m?.totalIncomeMinor ?: 0L),
-                                    icon = Icons.Filled.ArrowDownward,
-                                    tint = Color(0xFF7BF29A),
-                                    modifier = Modifier
-                                        .weight(1f)
-                                        .clickable { onNavigate(Routes.TX_LIST_INCOME) }
-                                        .testTag("dashboard_total_income")
-                                )
-                                Box(
-                                    modifier = Modifier
-                                        .width(1.dp)
-                                        .height(36.dp)
-                                        .background(Color.White.copy(alpha = 0.2f))
-                                )
-                                HeroMiniMetric(
-                                    label = s.totalExpense,
-                                    value = fmt(m?.totalExpenseMinor ?: 0L),
-                                    icon = Icons.Filled.ArrowUpward,
-                                    tint = Color(0xFFFF8E8E),
-                                    modifier = Modifier
-                                        .weight(1f)
-                                        .clickable { onNavigate(Routes.TX_LIST_EXPENSE) }
-                                        .testTag("dashboard_total_expense")
+                                    text = baseCur.code,
+                                    fontFamily = PlusJakartaFamily,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = DeepNavy,
+                                    fontWeight = FontWeight.Bold
                                 )
                             }
                         }
+                        Text(
+                            text = "${DateUtil.dayOfWeekName(nowMs, isBn)} • ${DateUtil.formatDate(nowMs, "dd MMM yyyy", isBn)}",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
                     }
-
-                    // Gold Bottom Accent Stripe
-                    Box(
-                        modifier = Modifier
-                            .align(Alignment.CenterHorizontally)
-                            .width(48.dp)
-                            .height(4.dp)
-                            .clip(RoundedCornerShape(50))
-                            .background(GoldAccent)
+                    // Frosted circular action buttons
+                    GlassIconPill(
+                        icon = Icons.Filled.Search,
+                        contentDescription = s.searchTitle,
+                        tint = MaterialTheme.colorScheme.onBackground,
+                        tag = "dashboard_search_btn",
+                        onClick = { onNavigate(Routes.SEARCH) }
                     )
+                    Spacer(Modifier.width(4.dp))
+                    GlassIconPill(
+                        icon = Icons.Outlined.Notifications,
+                        contentDescription = s.remindersTitle,
+                        tint = if (isDark) GoldLight else GoldDeep,
+                        tag = "dashboard_reminders_btn",
+                        onClick = { onNavigate(Routes.REMINDERS) }
+                    )
+                    Spacer(Modifier.width(4.dp))
+                    GlassIconPill(
+                        icon = Icons.Outlined.Settings,
+                        contentDescription = s.settingsTitle,
+                        tint = MaterialTheme.colorScheme.onBackground,
+                        tag = "dashboard_settings_btn",
+                        onClick = { onNavigate(Routes.SETTINGS) }
+                    )
+                }
+
+                // Glossy Translucent Royal Blue & Gold Hero Balance Card
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(28.dp))
+                        .background(
+                            Brush.linearGradient(
+                                colors = listOf(
+                                    fc.navyDeep.copy(alpha = 0.90f),
+                                    RoyalBlue.copy(alpha = 0.88f),
+                                    Color(0xFF1A60CC).copy(alpha = 0.86f)
+                                )
+                            )
+                        )
+                        .border(
+                            width = 1.3.dp,
+                            brush = Brush.linearGradient(
+                                listOf(Color.White.copy(alpha = 0.55f), GoldLight.copy(alpha = 0.65f), Color.White.copy(alpha = 0.14f))
+                            ),
+                            shape = RoundedCornerShape(28.dp)
+                        )
+                        .padding(20.dp)
+                ) {
+                    Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                text = s.availableBalance,
+                                style = MaterialTheme.typography.labelLarge,
+                                color = GoldLight,
+                                fontWeight = FontWeight.SemiBold
+                            )
+                            Surface(
+                                shape = RoundedCornerShape(50),
+                                color = Color.White.copy(alpha = 0.16f),
+                                border = BorderStroke(1.dp, Color.White.copy(alpha = 0.30f)),
+                                modifier = Modifier.clickable { onNavigate(Routes.CURRENCY) }
+                            ) {
+                                Text(
+                                    text = "${baseCur.flagEmoji} ${s.offlineBadge} • v2.0.1",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = Color.White,
+                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+                                )
+                            }
+                        }
+                        Text(
+                            text = fmt(m?.availableBalanceMinor ?: 0L),
+                            fontFamily = if (bnDigits) HindSiliguriFamily else DisplayNumberFamily,
+                            fontSize = 33.sp,
+                            fontWeight = FontWeight.ExtraBold,
+                            color = Color.White,
+                            modifier = Modifier.testTag("dashboard_available_balance")
+                        )
+                        HorizontalDivider(color = Color.White.copy(alpha = 0.18f))
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(12.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            HeroMiniMetric(
+                                label = s.totalIncome,
+                                value = fmt(m?.totalIncomeMinor ?: 0L),
+                                icon = Icons.Filled.ArrowDownward,
+                                topColor = Color(0xFF34D399),
+                                bottomColor = Color(0xFF047857),
+                                useLatinFont = !bnDigits,
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .clip(RoundedCornerShape(14.dp))
+                                    .clickable { onNavigate(Routes.TX_LIST_INCOME) }
+                                    .padding(vertical = 2.dp)
+                                    .testTag("dashboard_total_income")
+                            )
+                            Box(
+                                modifier = Modifier
+                                    .width(1.dp)
+                                    .height(40.dp)
+                                    .background(Color.White.copy(alpha = 0.22f))
+                            )
+                            HeroMiniMetric(
+                                label = s.totalExpense,
+                                value = fmt(m?.totalExpenseMinor ?: 0L),
+                                icon = Icons.Filled.ArrowUpward,
+                                topColor = Color(0xFFFB7185),
+                                bottomColor = Color(0xFFBE123C),
+                                useLatinFont = !bnDigits,
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .clip(RoundedCornerShape(14.dp))
+                                    .clickable { onNavigate(Routes.TX_LIST_EXPENSE) }
+                                    .padding(vertical = 2.dp)
+                                    .testTag("dashboard_total_expense")
+                            )
+                        }
+                    }
                 }
             }
         }
 
-        // Unconverted currency warning banner if any transactions lack manual rate
+        // Unconverted currency warning banner
         if ((m?.unconvertedCount ?: 0) > 0) {
             item {
-                Surface(
+                GlassCard(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(horizontal = 16.dp)
-                        .clickable { onNavigate(Routes.CURRENCY) },
-                    shape = RoundedCornerShape(14.dp),
-                    color = fc.warningContainer,
-                    border = BorderStroke(1.dp, fc.warning.copy(alpha = 0.4f))
+                        .padding(horizontal = 16.dp),
+                    cornerRadius = 18.dp,
+                    tintOverride = fc.warningContainer.copy(alpha = 0.85f),
+                    onClick = { onNavigate(Routes.CURRENCY) }
                 ) {
                     Row(
                         modifier = Modifier.padding(12.dp),
@@ -263,7 +289,7 @@ fun HomeDashboardScreen(
             }
         }
 
-        // 2. Remaining Main Summary Cards (Total Savings, Prev Month, Current Month)
+        // 2. Remaining Main Summary Cards (3D glossy icons + glass cards)
         item {
             Row(
                 modifier = Modifier
@@ -271,89 +297,91 @@ fun HomeDashboardScreen(
                     .padding(horizontal = 16.dp),
                 horizontalArrangement = Arrangement.spacedBy(10.dp)
             ) {
-                SmallSummaryCard(
+                SmallSummaryGlassCard(
                     title = s.totalSavings,
                     value = fmt(m?.totalSavingsMinor ?: 0L),
                     icon = Icons.Filled.Savings,
-                    iconTint = GoldDeep,
-                    iconBg = fc.goldContainer,
+                    topColor = GoldLight,
+                    bottomColor = GoldDeep,
+                    useLatinFont = !bnDigits,
                     onClick = { onNavigate(Routes.SAVINGS) },
                     modifier = Modifier.weight(1f).testTag("dashboard_savings_card")
                 )
-                SmallSummaryCard(
+                SmallSummaryGlassCard(
                     title = s.prevMonthBalance,
                     value = fmt(m?.previousMonthBalanceMinor ?: 0L),
                     icon = Icons.Filled.History,
-                    iconTint = MaterialTheme.colorScheme.primary,
-                    iconBg = MaterialTheme.colorScheme.primaryContainer,
+                    topColor = RoyalBlueBright,
+                    bottomColor = RoyalBlue,
+                    useLatinFont = !bnDigits,
                     onClick = { onNavigate(Routes.REPORTS) },
                     modifier = Modifier.weight(1f).testTag("dashboard_prev_month_card")
                 )
-                SmallSummaryCard(
+                SmallSummaryGlassCard(
                     title = s.currMonthBalance,
                     value = fmt(m?.currentMonthBalanceMinor ?: 0L),
                     icon = Icons.Filled.CalendarToday,
-                    iconTint = fc.income,
-                    iconBg = fc.incomeContainer,
+                    topColor = Color(0xFF34D399),
+                    bottomColor = Color(0xFF047857),
+                    useLatinFont = !bnDigits,
                     onClick = { onNavigate(Routes.REPORTS) },
                     modifier = Modifier.weight(1f).testTag("dashboard_curr_month_card")
                 )
             }
         }
 
-        // 3. 8 Quick Actions Grid (2x4)
+        // 3. 8 Quick Actions Grid (2x4) with 3D Glossy Icons inside GlassCard
         item {
-            Column(
+            GlassCard(
                 modifier = Modifier
                     .fillMaxWidth()
                     .padding(horizontal = 16.dp),
-                verticalArrangement = Arrangement.spacedBy(10.dp)
+                cornerRadius = 26.dp
             ) {
-                Text(
-                    text = s.quickActions,
-                    style = MaterialTheme.typography.titleMedium,
-                    fontWeight = FontWeight.Bold
-                )
-                val actions = listOf(
-                    QAction(s.addIncome, Icons.Filled.ArrowDownward, fc.income, fc.incomeContainer, Routes.ADD_INCOME, "qa_income"),
-                    QAction(s.addExpense, Icons.Filled.ArrowUpward, fc.expense, fc.expenseContainer, Routes.ADD_EXPENSE, "qa_expense"),
-                    QAction(s.addRent, Icons.Filled.Home, RoyalBlue, RoyalBlueSoft, Routes.RENT, "qa_rent"),
-                    QAction(s.addMarket, Icons.Filled.ShoppingCart, Color(0xFFE65100), Color(0xFFFFF0E0), Routes.MARKET, "qa_market"),
-                    QAction(s.addBill, Icons.Filled.ReceiptLong, Color(0xFF3949AB), Color(0xFFE8EAF6), Routes.BILLS, "qa_bill"),
-                    QAction(s.addLoan, Icons.Filled.Handshake, Color(0xFF6A1B9A), Color(0xFFF3E5F5), Routes.LOANS, "qa_loan"),
-                    QAction(s.addNote, Icons.Filled.EditNote, Color(0xFF00695C), Color(0xFFE0F2F1), Routes.NOTEBOOK, "qa_note"),
-                    QAction(s.addPhoto, Icons.Filled.PhotoCamera, Color(0xFF0277BD), Color(0xFFE1F5FE), Routes.GALLERY, "qa_photo")
-                )
-                actions.chunked(4).forEach { row ->
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(10.dp)
-                    ) {
-                        row.forEach { qa ->
-                            Surface(
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .testTag(qa.tag)
-                                    .clickable { onNavigate(qa.route) },
-                                shape = RoundedCornerShape(16.dp),
-                                color = MaterialTheme.colorScheme.surface,
-                                shadowElevation = 1.dp
-                            ) {
+                Column(
+                    modifier = Modifier.fillMaxWidth().padding(16.dp),
+                    verticalArrangement = Arrangement.spacedBy(14.dp)
+                ) {
+                    Text(
+                        text = s.quickActions,
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.Bold
+                    )
+                    val actions = listOf(
+                        QAction3D(s.addIncome, Icons.Filled.ArrowDownward, Color(0xFF34D399), Color(0xFF047857), Routes.ADD_INCOME, "qa_income"),
+                        QAction3D(s.addExpense, Icons.Filled.ArrowUpward, Color(0xFFFB7185), Color(0xFFBE123C), Routes.ADD_EXPENSE, "qa_expense"),
+                        QAction3D(s.addRent, Icons.Filled.Home, RoyalBlueBright, RoyalBlue, Routes.RENT, "qa_rent"),
+                        QAction3D(s.addMarket, Icons.Filled.ShoppingCart, Color(0xFFFB923C), Color(0xFFC2410C), Routes.MARKET, "qa_market"),
+                        QAction3D(s.addBill, Icons.Filled.ReceiptLong, Color(0xFF818CF8), Color(0xFF3730A3), Routes.BILLS, "qa_bill"),
+                        QAction3D(s.addLoan, Icons.Filled.Handshake, Color(0xFFC084FC), Color(0xFF6B21A8), Routes.LOANS, "qa_loan"),
+                        QAction3D(s.addNote, Icons.Filled.EditNote, Color(0xFF2DD4BF), Color(0xFF0F766E), Routes.NOTEBOOK, "qa_note"),
+                        QAction3D(s.addPhoto, Icons.Filled.PhotoCamera, Color(0xFF38BDF8), Color(0xFF0369A1), Routes.GALLERY, "qa_photo")
+                    )
+                    actions.chunked(4).forEach { row ->
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            row.forEach { qa ->
                                 Column(
                                     modifier = Modifier
-                                        .fillMaxWidth()
-                                        .padding(vertical = 12.dp, horizontal = 4.dp),
+                                        .weight(1f)
+                                        .clip(RoundedCornerShape(16.dp))
+                                        .testTag(qa.tag)
+                                        .clickable { onNavigate(qa.route) }
+                                        .padding(vertical = 6.dp, horizontal = 2.dp),
                                     horizontalAlignment = Alignment.CenterHorizontally,
-                                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                                    verticalArrangement = Arrangement.spacedBy(7.dp)
                                 ) {
-                                    Box(
-                                        modifier = Modifier
-                                            .size(40.dp)
-                                            .background(qa.bg, CircleShape),
-                                        contentAlignment = Alignment.Center
-                                    ) {
-                                        Icon(qa.icon, contentDescription = qa.label, tint = qa.tint, modifier = Modifier.size(20.dp))
-                                    }
+                                    Icon3DBadge(
+                                        icon = qa.icon,
+                                        topColor = qa.topColor,
+                                        bottomColor = qa.bottomColor,
+                                        contentDescription = qa.label,
+                                        size = 48.dp,
+                                        iconSize = 23.dp,
+                                        cornerRadius = 15.dp
+                                    )
                                     Text(
                                         text = qa.label,
                                         style = MaterialTheme.typography.labelSmall,
@@ -370,16 +398,14 @@ fun HomeDashboardScreen(
             }
         }
 
-        // 4. Interactive MPAndroidChart Section
+        // 4. Interactive MPAndroidChart Glass Card
         if (state.settings.showChartsOnDashboard && m != null) {
             item {
-                Card(
+                GlassCard(
                     modifier = Modifier
                         .fillMaxWidth()
                         .padding(horizontal = 16.dp),
-                    shape = RoundedCornerShape(20.dp),
-                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-                    elevation = CardDefaults.cardElevation(defaultElevation = 2.dp)
+                    cornerRadius = 24.dp
                 ) {
                     Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                         Row(
@@ -400,6 +426,7 @@ fun HomeDashboardScreen(
                                 text = s.seeAll,
                                 style = MaterialTheme.typography.labelMedium,
                                 color = MaterialTheme.colorScheme.primary,
+                                fontWeight = FontWeight.Bold,
                                 modifier = Modifier
                                     .clip(RoundedCornerShape(8.dp))
                                     .clickable { onNavigate(Routes.REPORTS) }
@@ -444,36 +471,42 @@ fun HomeDashboardScreen(
             }
         }
 
-        // 5. Savings Progress Card
+        // 5. Savings Progress Glass Card
         if (state.settings.showSavingsOnDashboard && m != null) {
             item {
                 val target = m.totalSavingsTargetMinor
                 val cur = m.totalSavingsMinor
                 val pct = if (target > 0L) ((cur.toDouble() / target.toDouble()).toFloat()).coerceIn(0f, 1f) else 0f
                 val pctInt = (pct * 100).toInt()
-                Card(
+                GlassCard(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(horizontal = 16.dp)
-                        .clickable { onNavigate(Routes.SAVINGS) },
-                    shape = RoundedCornerShape(18.dp),
-                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-                    border = BorderStroke(1.dp, GoldAccent.copy(alpha = 0.45f))
+                        .padding(horizontal = 16.dp),
+                    cornerRadius = 22.dp,
+                    onClick = { onNavigate(Routes.SAVINGS) }
                 ) {
-                    Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                         Row(
                             modifier = Modifier.fillMaxWidth(),
                             horizontalArrangement = Arrangement.SpaceBetween,
                             verticalAlignment = Alignment.CenterVertically
                         ) {
-                            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                Icon(Icons.Filled.Savings, contentDescription = null, tint = GoldDeep)
+                            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                                Icon3DBadge(
+                                    icon = Icons.Filled.Savings,
+                                    topColor = GoldLight,
+                                    bottomColor = GoldDeep,
+                                    size = 36.dp,
+                                    iconSize = 19.dp,
+                                    cornerRadius = 11.dp
+                                )
                                 Text(s.savingsProgress, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
                             }
                             Text(
                                 text = if (bnDigits) "${Money.toBengaliDigits(pctInt.toString())}%" else "$pctInt%",
+                                fontFamily = if (bnDigits) HindSiliguriFamily else DisplayNumberFamily,
                                 style = MaterialTheme.typography.titleSmall,
-                                color = GoldDeep,
+                                color = if (isDark) GoldLight else GoldDeep,
                                 fontWeight = FontWeight.Bold
                             )
                         }
@@ -484,7 +517,7 @@ fun HomeDashboardScreen(
                                 .height(10.dp)
                                 .clip(RoundedCornerShape(50)),
                             color = GoldAccent,
-                            trackColor = fc.goldContainer
+                            trackColor = fc.goldContainer.copy(alpha = 0.65f)
                         )
                         Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
                             Text(fmt(cur), style = MaterialTheme.typography.bodySmall, fontWeight = FontWeight.SemiBold)
@@ -510,19 +543,19 @@ fun HomeDashboardScreen(
                     val spent = m.currentMonthSummary.expenseMinor
                     val ratio = if (b.limitMinor > 0L) (spent.toDouble() / b.limitMinor.toDouble()).toFloat().coerceIn(0f, 1.2f) else 0f
                     val isWarn = ratio * 100 >= b.warningPercent
-                    Card(
+                    GlassCard(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(horizontal = 16.dp)
-                            .clickable { onNavigate(Routes.BUDGETS) },
-                        shape = RoundedCornerShape(18.dp),
-                        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
+                            .padding(horizontal = 16.dp),
+                        cornerRadius = 22.dp,
+                        onClick = { onNavigate(Routes.BUDGETS) }
                     ) {
                         Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
                                 Text(s.budgetProgress, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
                                 Text(
                                     "${(ratio * 100).toInt()}%",
+                                    fontFamily = DisplayNumberFamily,
                                     color = if (isWarn) fc.expense else MaterialTheme.colorScheme.primary,
                                     fontWeight = FontWeight.Bold
                                 )
@@ -531,7 +564,7 @@ fun HomeDashboardScreen(
                                 progress = { ratio.coerceIn(0f, 1f) },
                                 modifier = Modifier.fillMaxWidth().height(9.dp).clip(RoundedCornerShape(50)),
                                 color = if (isWarn) fc.expense else MaterialTheme.colorScheme.primary,
-                                trackColor = MaterialTheme.colorScheme.surfaceVariant
+                                trackColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.6f)
                             )
                             Text(
                                 "${fmt(spent)} / ${fmt(b.limitMinor)}",
@@ -544,7 +577,7 @@ fun HomeDashboardScreen(
             }
         }
 
-        // 7. Pending Rent & Outstanding Loans Side-by-Side
+        // 7. Pending Rent & Outstanding Loans
         if ((state.settings.showPendingRentOnDashboard || state.settings.showLoansOnDashboard) && m != null) {
             item {
                 Row(
@@ -552,23 +585,27 @@ fun HomeDashboardScreen(
                     horizontalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
                     if (state.settings.showPendingRentOnDashboard) {
-                        StatusAlertCard(
+                        StatusAlertGlassCard(
                             title = s.pendingRent,
                             value = fmt(m.pendingRentMinor),
                             subtitle = if (m.pendingRentCount > 0) "${m.pendingRentCount} ${s.unpaid}" else s.paid,
                             tint = if (m.pendingRentCount > 0) fc.expense else fc.income,
                             icon = Icons.Filled.Home,
+                            topColor = RoyalBlueBright,
+                            bottomColor = RoyalBlue,
                             onClick = { onNavigate(Routes.RENT) },
                             modifier = Modifier.weight(1f)
                         )
                     }
                     if (state.settings.showLoansOnDashboard) {
-                        StatusAlertCard(
+                        StatusAlertGlassCard(
                             title = s.outstandingLoans,
                             value = "${if (isBn) "পাওনা" else "In"} ${fmt(m.loanReceivableMinor)}",
                             subtitle = "${if (isBn) "দেনা" else "Out"} ${fmt(m.loanPayableMinor)}",
-                            tint = Color(0xFF6A1B9A),
+                            tint = if (isDark) Color(0xFFD8B4FE) else Color(0xFF6A1B9A),
                             icon = Icons.Filled.Handshake,
+                            topColor = Color(0xFFC084FC),
+                            bottomColor = Color(0xFF6B21A8),
                             onClick = { onNavigate(Routes.LOANS) },
                             modifier = Modifier.weight(1f)
                         )
@@ -586,19 +623,25 @@ fun HomeDashboardScreen(
             items(unpaidBills, key = { "bill_${it.id}" }) { bill ->
                 val cur = state.currenciesByCode[bill.currencyCode] ?: baseCur
                 val rem = Money.safeSubtract(bill.amountMinor, bill.paidMinor).coerceAtLeast(0L)
-                Card(
+                GlassCard(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(horizontal = 16.dp)
-                        .clickable { onNavigate(Routes.BILLS) },
-                    shape = RoundedCornerShape(14.dp),
-                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
+                        .padding(horizontal = 16.dp),
+                    cornerRadius = 18.dp,
+                    onClick = { onNavigate(Routes.BILLS) }
                 ) {
                     Row(
                         modifier = Modifier.fillMaxWidth().padding(14.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Icon(Icons.Filled.ReceiptLong, contentDescription = null, tint = fc.warning)
+                        Icon3DBadge(
+                            icon = Icons.Filled.ReceiptLong,
+                            topColor = Color(0xFF818CF8),
+                            bottomColor = Color(0xFF3730A3),
+                            size = 38.dp,
+                            iconSize = 19.dp,
+                            cornerRadius = 12.dp
+                        )
                         Spacer(Modifier.width(12.dp))
                         Column(modifier = Modifier.weight(1f)) {
                             Text(bill.billName, style = MaterialTheme.typography.titleSmall, maxLines = 1)
@@ -619,7 +662,7 @@ fun HomeDashboardScreen(
             }
         }
 
-        // 9. Currency-wise Balances (shown when user has multi-currency activity)
+        // 9. Currency-wise Balances
         if (state.settings.showCurrencyBalancesOnDashboard && (m?.currencyBalances?.size ?: 0) > 1) {
             item {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -630,13 +673,9 @@ fun HomeDashboardScreen(
                     ) {
                         items(m!!.currencyBalances) { cb ->
                             val cur = state.currenciesByCode[cb.currencyCode]
-                            Surface(
-                                shape = RoundedCornerShape(14.dp),
-                                color = MaterialTheme.colorScheme.surface,
-                                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.5f))
-                            ) {
+                            GlassCard(cornerRadius = 18.dp) {
                                 Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                                    Text("${cur?.flagEmoji ?: ""} ${cb.currencyCode}", style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold)
+                                    Text("${cur?.flagEmoji ?: ""} ${cb.currencyCode}", fontFamily = PlusJakartaFamily, style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold)
                                     Text(
                                         Money.format(cb.netBalanceMinor, cur?.symbol ?: cb.currencyCode, cur?.decimalDigits ?: 2, bnDigits),
                                         style = MaterialTheme.typography.titleSmall,
@@ -658,14 +697,38 @@ fun HomeDashboardScreen(
         }
         if (state.transactions.isEmpty()) {
             item {
-                EmptyStateCard(
-                    icon = Icons.Filled.AccountBalanceWallet,
-                    title = s.noTransactionsTitle,
-                    subtitle = s.noTransactionsDesc,
-                    actionLabel = s.addIncome,
-                    onAction = { onNavigate(Routes.ADD_INCOME) },
-                    modifier = Modifier.padding(horizontal = 16.dp)
-                )
+                GlassCard(
+                    modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp),
+                    cornerRadius = 24.dp
+                ) {
+                    Column(
+                        modifier = Modifier.fillMaxWidth().padding(22.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        Icon3DBadge(
+                            icon = Icons.Filled.AccountBalanceWallet,
+                            topColor = RoyalBlueBright,
+                            bottomColor = RoyalBlue,
+                            size = 54.dp,
+                            iconSize = 28.dp,
+                            cornerRadius = 18.dp,
+                            iconTint = GoldLight
+                        )
+                        Text(s.noTransactionsTitle, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold, textAlign = TextAlign.Center)
+                        Text(s.noTransactionsDesc, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, textAlign = TextAlign.Center)
+                        Spacer(Modifier.height(2.dp))
+                        Button(
+                            onClick = { onNavigate(Routes.ADD_INCOME) },
+                            shape = RoundedCornerShape(14.dp),
+                            modifier = Modifier.heightIn(min = 48.dp)
+                        ) {
+                            Icon(Icons.Filled.Add, contentDescription = null, modifier = Modifier.size(18.dp))
+                            Spacer(Modifier.width(6.dp))
+                            Text(s.addIncome, fontWeight = FontWeight.Bold)
+                        }
+                    }
+                }
             }
         } else {
             items(state.transactions.take(8), key = { it.id }) { tx ->
@@ -682,80 +745,144 @@ fun HomeDashboardScreen(
     }
 }
 
-private data class QAction(
+private data class QAction3D(
     val label: String,
     val icon: ImageVector,
-    val tint: Color,
-    val bg: Color,
+    val topColor: Color,
+    val bottomColor: Color,
     val route: String,
     val tag: String
 )
+
+@Composable
+private fun GlassIconPill(
+    icon: ImageVector,
+    contentDescription: String,
+    tint: Color,
+    tag: String,
+    onClick: () -> Unit
+) {
+    val isDark = LocalGlassSettings.current.themeMode != AppThemeMode.LIGHT
+    Box(
+        modifier = Modifier
+            .minimumInteractiveComponentSize()
+            .size(40.dp)
+            .clip(CircleShape)
+            .background(if (isDark) Color.White.copy(alpha = 0.14f) else Color.White.copy(alpha = 0.72f))
+            .border(1.dp, if (isDark) Color.White.copy(alpha = 0.24f) else Color.White, CircleShape)
+            .testTag(tag)
+            .clickable(onClick = onClick),
+        contentAlignment = Alignment.Center
+    ) {
+        Icon(icon, contentDescription = contentDescription, tint = tint, modifier = Modifier.size(20.dp))
+    }
+}
 
 @Composable
 private fun HeroMiniMetric(
     label: String,
     value: String,
     icon: ImageVector,
-    tint: Color,
+    topColor: Color,
+    bottomColor: Color,
+    useLatinFont: Boolean,
     modifier: Modifier = Modifier
 ) {
-    Column(modifier = modifier, verticalArrangement = Arrangement.spacedBy(2.dp)) {
-        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-            Icon(icon, contentDescription = label, tint = tint, modifier = Modifier.size(15.dp))
+    Row(
+        modifier = modifier,
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(8.dp)
+    ) {
+        Icon3DBadge(
+            icon = icon,
+            topColor = topColor,
+            bottomColor = bottomColor,
+            size = 32.dp,
+            iconSize = 16.dp,
+            cornerRadius = 11.dp
+        )
+        Column(verticalArrangement = Arrangement.spacedBy(1.dp)) {
             Text(label, style = MaterialTheme.typography.labelSmall, color = Color.White.copy(alpha = 0.85f), maxLines = 1)
+            Text(
+                value,
+                fontFamily = if (useLatinFont) DisplayNumberFamily else HindSiliguriFamily,
+                style = MaterialTheme.typography.titleMedium,
+                color = Color.White,
+                fontWeight = FontWeight.Bold,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
         }
-        Text(value, style = MaterialTheme.typography.titleMedium, color = Color.White, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
     }
 }
 
 @Composable
-private fun SmallSummaryCard(
+private fun SmallSummaryGlassCard(
     title: String,
     value: String,
     icon: ImageVector,
-    iconTint: Color,
-    iconBg: Color,
+    topColor: Color,
+    bottomColor: Color,
+    useLatinFont: Boolean,
     onClick: () -> Unit,
     modifier: Modifier = Modifier
 ) {
-    Card(
-        modifier = modifier.clickable(onClick = onClick),
-        shape = RoundedCornerShape(16.dp),
-        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-        elevation = CardDefaults.cardElevation(defaultElevation = 1.dp)
+    GlassCard(
+        modifier = modifier,
+        cornerRadius = 20.dp,
+        onClick = onClick
     ) {
-        Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-            Box(
-                modifier = Modifier.size(32.dp).background(iconBg, CircleShape),
-                contentAlignment = Alignment.Center
-            ) {
-                Icon(icon, contentDescription = title, tint = iconTint, modifier = Modifier.size(17.dp))
-            }
+        Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(7.dp)) {
+            Icon3DBadge(
+                icon = icon,
+                topColor = topColor,
+                bottomColor = bottomColor,
+                contentDescription = title,
+                size = 34.dp,
+                iconSize = 17.dp,
+                cornerRadius = 11.dp
+            )
             Text(title, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
-            Text(value, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text(
+                value,
+                fontFamily = if (useLatinFont) DisplayNumberFamily else HindSiliguriFamily,
+                style = MaterialTheme.typography.titleSmall,
+                fontWeight = FontWeight.Bold,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
         }
     }
 }
 
 @Composable
-private fun StatusAlertCard(
+private fun StatusAlertGlassCard(
     title: String,
     value: String,
     subtitle: String,
     tint: Color,
     icon: ImageVector,
+    topColor: Color,
+    bottomColor: Color,
     onClick: () -> Unit,
     modifier: Modifier = Modifier
 ) {
-    Card(
-        modifier = modifier.clickable(onClick = onClick),
-        shape = RoundedCornerShape(16.dp),
-        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-        elevation = CardDefaults.cardElevation(defaultElevation = 1.dp)
+    GlassCard(
+        modifier = modifier,
+        cornerRadius = 20.dp,
+        onClick = onClick
     ) {
-        Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                Icon(icon, contentDescription = title, tint = tint, modifier = Modifier.size(18.dp))
+        Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Icon3DBadge(
+                    icon = icon,
+                    topColor = topColor,
+                    bottomColor = bottomColor,
+                    contentDescription = title,
+                    size = 30.dp,
+                    iconSize = 16.dp,
+                    cornerRadius = 10.dp
+                )
                 Text(title, style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
             Text(value, style = MaterialTheme.typography.titleSmall, color = tint, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
@@ -776,6 +903,7 @@ private fun SectionHeader(title: String, actionLabel: String, onAction: () -> Un
             text = actionLabel,
             style = MaterialTheme.typography.labelMedium,
             color = MaterialTheme.colorScheme.primary,
+            fontWeight = FontWeight.Bold,
             modifier = Modifier
                 .clip(RoundedCornerShape(8.dp))
                 .clickable(onClick = onAction)

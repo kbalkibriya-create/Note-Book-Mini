@@ -1,9 +1,8 @@
 package com.example.ui.components
 
-import androidx.compose.foundation.background
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.*
@@ -17,15 +16,19 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
+import com.example.data.prefs.AppThemeMode
 import com.example.ui.i18n.LocalStrings
 import com.example.ui.navigation.Routes
-import com.example.ui.theme.LocalFinanceColors
+import com.example.ui.theme.GoldAccent
+import com.example.ui.theme.GoldLight
+import com.example.ui.theme.RoyalBlue
+import com.example.ui.theme.RoyalBlueBright
 
 private data class QuickAddItem(
     val label: String,
     val icon: ImageVector,
-    val color: Color,
-    val bg: Color,
+    val topColor: Color,
+    val bottomColor: Color,
     val route: String,
     val tag: String
 )
@@ -37,33 +40,34 @@ fun AddMenuBottomSheet(
     onDismiss: () -> Unit
 ) {
     val s = LocalStrings.current
-    val fc = LocalFinanceColors.current
+    val settings = LocalGlassSettings.current
+    val isDark = settings.themeMode != AppThemeMode.LIGHT
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
 
     val items = listOf(
-        QuickAddItem(s.addIncome, Icons.Filled.ArrowDownward, fc.income, fc.incomeContainer, Routes.ADD_INCOME, "quick_sheet_income"),
-        QuickAddItem(s.addExpense, Icons.Filled.ArrowUpward, fc.expense, fc.expenseContainer, Routes.ADD_EXPENSE, "quick_sheet_expense"),
-        QuickAddItem(s.addRent, Icons.Filled.Home, MaterialTheme.colorScheme.primary, MaterialTheme.colorScheme.primaryContainer, Routes.RENT, "quick_sheet_rent"),
-        QuickAddItem(s.addMarket, Icons.Filled.ShoppingCart, Color(0xFFE65100), Color(0xFFFFF0E0), Routes.MARKET, "quick_sheet_market"),
-        QuickAddItem(s.addBill, Icons.Filled.ReceiptLong, Color(0xFF3949AB), Color(0xFFE8EAF6), Routes.BILLS, "quick_sheet_bill"),
-        QuickAddItem(s.addLoan, Icons.Filled.Handshake, Color(0xFF6A1B9A), Color(0xFFF3E5F5), Routes.LOANS, "quick_sheet_loan"),
-        QuickAddItem(s.savingsTitle, Icons.Filled.Savings, fc.gold, fc.goldContainer, Routes.SAVINGS, "quick_sheet_savings"),
-        QuickAddItem(s.addNote, Icons.Filled.EditNote, Color(0xFF00695C), Color(0xFFE0F2F1), Routes.NOTEBOOK, "quick_sheet_note"),
-        QuickAddItem(s.addPhoto, Icons.Filled.PhotoCamera, Color(0xFF0277BD), Color(0xFFE1F5FE), Routes.GALLERY, "quick_sheet_photo")
+        QuickAddItem(s.addIncome, Icons.Filled.ArrowDownward, Color(0xFF34D399), Color(0xFF047857), Routes.ADD_INCOME, "quick_sheet_income"),
+        QuickAddItem(s.addExpense, Icons.Filled.ArrowUpward, Color(0xFFFB7185), Color(0xFFBE123C), Routes.ADD_EXPENSE, "quick_sheet_expense"),
+        QuickAddItem(s.addRent, Icons.Filled.Home, RoyalBlueBright, RoyalBlue, Routes.RENT, "quick_sheet_rent"),
+        QuickAddItem(s.addMarket, Icons.Filled.ShoppingCart, Color(0xFFFB923C), Color(0xFFC2410C), Routes.MARKET, "quick_sheet_market"),
+        QuickAddItem(s.addBill, Icons.Filled.ReceiptLong, Color(0xFF818CF8), Color(0xFF3730A3), Routes.BILLS, "quick_sheet_bill"),
+        QuickAddItem(s.addLoan, Icons.Filled.Handshake, Color(0xFFC084FC), Color(0xFF6B21A8), Routes.LOANS, "quick_sheet_loan"),
+        QuickAddItem(s.savingsTitle, Icons.Filled.Savings, GoldLight, GoldAccent, Routes.SAVINGS, "quick_sheet_savings"),
+        QuickAddItem(s.addNote, Icons.Filled.EditNote, Color(0xFF2DD4BF), Color(0xFF0F766E), Routes.NOTEBOOK, "quick_sheet_note"),
+        QuickAddItem(s.addPhoto, Icons.Filled.PhotoCamera, Color(0xFF38BDF8), Color(0xFF0369A1), Routes.GALLERY, "quick_sheet_photo")
     )
 
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = sheetState,
-        shape = RoundedCornerShape(topStart = 26.dp, topEnd = 26.dp),
-        containerColor = MaterialTheme.colorScheme.surface
+        shape = RoundedCornerShape(topStart = 30.dp, topEnd = 30.dp),
+        containerColor = if (isDark) Color(0xFF101C33).copy(alpha = 0.94f) else Color(0xFFF6F9FF).copy(alpha = 0.95f)
     ) {
         Column(
             modifier = Modifier
                 .fillMaxWidth()
                 .padding(horizontal = 20.dp)
                 .navigationBarsPadding()
-                .padding(bottom = 24.dp)
+                .padding(bottom = 26.dp)
         ) {
             Text(
                 text = if (s.isBn) "নতুন হিসাব যোগ করুন" else "Quick Create",
@@ -92,24 +96,29 @@ fun AddMenuBottomSheet(
                                     onDismiss()
                                     onNavigate(item.route)
                                 },
-                            shape = RoundedCornerShape(16.dp),
-                            color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f)
+                            shape = RoundedCornerShape(20.dp),
+                            color = if (isDark) Color.White.copy(alpha = 0.08f) else Color.White.copy(alpha = 0.85f),
+                            border = BorderStroke(
+                                1.dp,
+                                if (isDark) Color.White.copy(alpha = 0.14f) else Color.White
+                            )
                         ) {
                             Column(
                                 modifier = Modifier
                                     .fillMaxWidth()
                                     .padding(vertical = 14.dp, horizontal = 6.dp),
                                 horizontalAlignment = Alignment.CenterHorizontally,
-                                verticalArrangement = Arrangement.spacedBy(8.dp)
+                                verticalArrangement = Arrangement.spacedBy(10.dp)
                             ) {
-                                Box(
-                                    modifier = Modifier
-                                        .size(44.dp)
-                                        .background(item.bg, CircleShape),
-                                    contentAlignment = Alignment.Center
-                                ) {
-                                    Icon(item.icon, contentDescription = item.label, tint = item.color, modifier = Modifier.size(22.dp))
-                                }
+                                Icon3DBadge(
+                                    icon = item.icon,
+                                    topColor = item.topColor,
+                                    bottomColor = item.bottomColor,
+                                    contentDescription = item.label,
+                                    size = 46.dp,
+                                    iconSize = 22.dp,
+                                    cornerRadius = 15.dp
+                                )
                                 Text(
                                     text = item.label,
                                     style = MaterialTheme.typography.labelMedium,
