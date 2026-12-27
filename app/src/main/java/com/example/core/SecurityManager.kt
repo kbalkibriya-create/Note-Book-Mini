@@ -1,6 +1,7 @@
 package com.example.core
 
 import android.content.Context
+import android.content.pm.PackageManager
 import android.util.Base64
 import androidx.biometric.BiometricManager
 import androidx.biometric.BiometricPrompt
@@ -12,8 +13,8 @@ import javax.crypto.SecretKeyFactory
 import javax.crypto.spec.PBEKeySpec
 
 /**
- * Local security manager for optional App PIN (PBKDF2-HMAC-SHA256 salted hash)
- * and Android BiometricPrompt unlock. No cloud or account involved.
+ * Local security manager for optional App PIN (PBKDF2-HMAC-SHA256 salted hash),
+ * Fingerprint, and Android Face Unlock via BiometricPrompt. No cloud or account involved.
  */
 object SecurityManager {
 
@@ -54,14 +55,21 @@ object SecurityManager {
         ) == BiometricManager.BIOMETRIC_SUCCESS
     }
 
+    fun hasFaceHardware(context: Context): Boolean {
+        val pm = context.packageManager
+        return pm.hasSystemFeature(PackageManager.FEATURE_FACE) || isBiometricAvailable(context)
+    }
+
     fun showBiometricPrompt(
         activity: FragmentActivity,
         title: String,
         subtitle: String,
         negativeText: String,
+        preferFaceWeakAuth: Boolean = false,
         onSuccess: () -> Unit,
-        onError: (String) -> Unit
-    ) {
+        onFailedAttempt: (() -> Unit)? = null,
+        onError: (Int, String) -> Unit
+    ): BiometricPrompt {
         val executor = ContextCompat.getMainExecutor(activity)
         val prompt = BiometricPrompt(
             activity,
@@ -72,21 +80,31 @@ object SecurityManager {
                     onSuccess()
                 }
 
+                override fun onAuthenticationFailed() {
+                    super.onAuthenticationFailed()
+                    onFailedAttempt?.invoke()
+                }
+
                 override fun onAuthenticationError(errorCode: Int, errString: CharSequence) {
                     super.onAuthenticationError(errorCode, errString)
-                    onError(errString.toString())
+                    onError(errorCode, errString.toString())
                 }
             }
         )
+        // BIOMETRIC_WEAK enables Android Face Unlock + Fingerprint; STRONG focuses on Class 3 hardware
+        val authenticators = if (preferFaceWeakAuth) {
+            BiometricManager.Authenticators.BIOMETRIC_WEAK
+        } else {
+            BiometricManager.Authenticators.BIOMETRIC_STRONG or
+                BiometricManager.Authenticators.BIOMETRIC_WEAK
+        }
         val info = BiometricPrompt.PromptInfo.Builder()
             .setTitle(title)
             .setSubtitle(subtitle)
             .setNegativeButtonText(negativeText)
-            .setAllowedAuthenticators(
-                BiometricManager.Authenticators.BIOMETRIC_STRONG or
-                    BiometricManager.Authenticators.BIOMETRIC_WEAK
-            )
+            .setAllowedAuthenticators(authenticators)
             .build()
         prompt.authenticate(info)
+        return prompt
     }
 }

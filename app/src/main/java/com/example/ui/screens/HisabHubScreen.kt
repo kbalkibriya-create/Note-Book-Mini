@@ -84,7 +84,7 @@ fun HisabHubScreen(
             modules.chunked(2).forEach { pair ->
                 item {
                     Row(horizontalArrangement = Arrangement.spacedBy(12.dp), modifier = Modifier.fillMaxWidth()) {
-                        pair.forEach { item ->
+                        pair.forEachIndexed { colIdx, item ->
                             GlassCard(
                                 modifier = Modifier
                                     .weight(1f)
@@ -101,9 +101,11 @@ fun HisabHubScreen(
                                         topColor = item.topColor,
                                         bottomColor = item.bottomColor,
                                         contentDescription = item.title,
-                                        size = 46.dp,
+                                        size = 48.dp,
                                         iconSize = 23.dp,
-                                        cornerRadius = 15.dp
+                                        cornerRadius = 15.dp,
+                                        liveAnimation = com.example.ui.components.Icon3DAnimation.BREATHE,
+                                        animPhaseOffsetMs = colIdx * 360
                                     )
                                     Text(item.title, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold, maxLines = 1)
                                     Text(item.subtitle, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 2)

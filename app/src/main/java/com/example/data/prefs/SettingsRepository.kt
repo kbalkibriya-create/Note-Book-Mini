@@ -16,10 +16,19 @@ private val Context.settingsDataStore: DataStore<Preferences> by preferencesData
 
 enum class AppThemeMode { LIGHT, DARK, AMOLED }
 enum class AppAccent { ROYAL_BLUE, EMERALD_GOLD, SAPPHIRE_AMBER, CRIMSON_GOLD, VIOLET_GLASS }
-enum class LockMode { OFF, PIN, BIOMETRIC, PIN_AND_BIOMETRIC }
+enum class LockMode { OFF, PIN, BIOMETRIC, FACE, PIN_AND_BIOMETRIC, PIN_AND_FACE }
 enum class BgStyle { GRADIENT, TEXTURE, PHOTO }
 enum class BgColorPreset { ROYAL_OCEAN, AURORA_GOLD, PEARL_FROST, SUNSET_CORAL, EMERALD_MIST, MIDNIGHT_SAPPHIRE }
 enum class BgTexturePreset { SILK_MESH, SOFT_WAVES, DOT_GRID, GLASS_LINES, AURORA_BLOOM, STAR_DUST }
+
+fun LockMode.usesBiometric(): Boolean =
+    this == LockMode.BIOMETRIC || this == LockMode.FACE || this == LockMode.PIN_AND_BIOMETRIC || this == LockMode.PIN_AND_FACE
+
+fun LockMode.usesFace(): Boolean =
+    this == LockMode.FACE || this == LockMode.PIN_AND_FACE
+
+fun LockMode.usesPin(): Boolean =
+    this == LockMode.PIN || this == LockMode.PIN_AND_BIOMETRIC || this == LockMode.PIN_AND_FACE
 
 data class UserSettings(
     val language: String = "bn", // Default: বাংলা
@@ -40,8 +49,11 @@ data class UserSettings(
     val pinHash: String? = null,
     val pinSalt: String? = null,
     val biometricEnabled: Boolean = false,
+    val autoFallbackEnabled: Boolean = true,
+    val maxLockAttempts: Int = 4, // 4..5 max tries before auto-switching PIN <-> Biometric/Face
     val lockTimeoutSeconds: Int = 60,
     val lastBackgroundAtMs: Long = 0L,
+    val hideBalances: Boolean = false,
     val remindersEnabled: Boolean = true,
     val showChartsOnDashboard: Boolean = true,
     val showUpcomingBillsOnDashboard: Boolean = true,
@@ -74,8 +86,11 @@ class SettingsRepository(private val context: Context) {
         val PIN_HASH = stringPreferencesKey("pin_hash")
         val PIN_SALT = stringPreferencesKey("pin_salt")
         val BIOMETRIC = booleanPreferencesKey("biometric_enabled")
+        val AUTO_FALLBACK = booleanPreferencesKey("auto_fallback_enabled")
+        val MAX_LOCK_ATTEMPTS = intPreferencesKey("max_lock_attempts")
         val LOCK_TIMEOUT = intPreferencesKey("lock_timeout_seconds")
         val LAST_BG = longPreferencesKey("last_bg_ms")
+        val HIDE_BALANCES = booleanPreferencesKey("hide_balances")
         val REMINDERS = booleanPreferencesKey("reminders_enabled")
         val SHOW_CHARTS = booleanPreferencesKey("show_charts")
         val SHOW_BILLS = booleanPreferencesKey("show_bills")
@@ -116,9 +131,12 @@ class SettingsRepository(private val context: Context) {
             lockMode = lockMode,
             pinHash = pinHash,
             pinSalt = p[Keys.PIN_SALT],
-            biometricEnabled = bio || lockMode == LockMode.BIOMETRIC || lockMode == LockMode.PIN_AND_BIOMETRIC,
+            biometricEnabled = bio || lockMode.usesBiometric(),
+            autoFallbackEnabled = p[Keys.AUTO_FALLBACK] ?: true,
+            maxLockAttempts = (p[Keys.MAX_LOCK_ATTEMPTS] ?: 4).coerceIn(4, 5),
             lockTimeoutSeconds = p[Keys.LOCK_TIMEOUT] ?: 60,
             lastBackgroundAtMs = p[Keys.LAST_BG] ?: 0L,
+            hideBalances = p[Keys.HIDE_BALANCES] ?: false,
             remindersEnabled = p[Keys.REMINDERS] ?: true,
             showChartsOnDashboard = p[Keys.SHOW_CHARTS] ?: true,
             showUpcomingBillsOnDashboard = p[Keys.SHOW_BILLS] ?: true,
@@ -209,7 +227,7 @@ class SettingsRepository(private val context: Context) {
     suspend fun setLockMode(mode: LockMode) {
         context.settingsDataStore.edit {
             it[Keys.LOCK_MODE] = mode.name
-            it[Keys.BIOMETRIC] = (mode == LockMode.BIOMETRIC || mode == LockMode.PIN_AND_BIOMETRIC)
+            it[Keys.BIOMETRIC] = mode.usesBiometric()
             if (mode == LockMode.OFF) {
                 it.remove(Keys.PIN_HASH)
                 it.remove(Keys.PIN_SALT)
@@ -217,17 +235,25 @@ class SettingsRepository(private val context: Context) {
         }
     }
 
-    suspend fun setPin(hash: String?, salt: String?, keepBiometric: Boolean = false) {
+    suspend fun setPin(hash: String?, salt: String?, keepBiometric: Boolean = false, preferFace: Boolean = false) {
         context.settingsDataStore.edit {
             if (hash == null || salt == null) {
                 it.remove(Keys.PIN_HASH)
                 it.remove(Keys.PIN_SALT)
-                it[Keys.LOCK_MODE] = if (keepBiometric) LockMode.BIOMETRIC.name else LockMode.OFF.name
+                it[Keys.LOCK_MODE] = when {
+                    keepBiometric && preferFace -> LockMode.FACE.name
+                    keepBiometric -> LockMode.BIOMETRIC.name
+                    else -> LockMode.OFF.name
+                }
                 it[Keys.BIOMETRIC] = keepBiometric
             } else {
                 it[Keys.PIN_HASH] = hash
                 it[Keys.PIN_SALT] = salt
-                it[Keys.LOCK_MODE] = if (keepBiometric) LockMode.PIN_AND_BIOMETRIC.name else LockMode.PIN.name
+                it[Keys.LOCK_MODE] = when {
+                    keepBiometric && preferFace -> LockMode.PIN_AND_FACE.name
+                    keepBiometric -> LockMode.PIN_AND_BIOMETRIC.name
+                    else -> LockMode.PIN.name
+                }
                 it[Keys.BIOMETRIC] = keepBiometric
             }
         }
@@ -244,6 +270,18 @@ class SettingsRepository(private val context: Context) {
                 else -> LockMode.OFF.name
             }
         }
+    }
+
+    suspend fun setAutoFallbackEnabled(enabled: Boolean) {
+        context.settingsDataStore.edit { it[Keys.AUTO_FALLBACK] = enabled }
+    }
+
+    suspend fun setMaxLockAttempts(attempts: Int) {
+        context.settingsDataStore.edit { it[Keys.MAX_LOCK_ATTEMPTS] = attempts.coerceIn(4, 5) }
+    }
+
+    suspend fun setHideBalances(hide: Boolean) {
+        context.settingsDataStore.edit { it[Keys.HIDE_BALANCES] = hide }
     }
 
     suspend fun setLockTimeoutSeconds(seconds: Int) {

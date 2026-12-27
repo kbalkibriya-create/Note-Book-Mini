@@ -12,7 +12,9 @@ import com.example.core.SecurityManager
 import com.example.data.db.*
 import com.example.data.prefs.AppAccent
 import com.example.data.prefs.AppThemeMode
+import com.example.data.prefs.LockMode
 import com.example.data.prefs.UserSettings
+import com.example.data.prefs.usesBiometric
 import com.example.domain.AccountingEngine
 import com.example.domain.DashboardMetrics
 import com.example.domain.MonthlySummary
@@ -20,6 +22,14 @@ import com.example.domain.YearlySummary
 import com.example.export.ReportExportRequest
 import kotlinx.coroutines.flow.*
 import kotlinx.coroutines.launch
+
+enum class ToastType { SAVED, EDITED, DELETED, UNSAVED, WARNING, INFO }
+
+data class ToastBanner(
+    val id: Long = System.nanoTime(),
+    val message: String,
+    val type: ToastType
+)
 
 data class AppUiState(
     val settings: UserSettings = UserSettings(),
@@ -47,7 +57,8 @@ data class AppUiState(
     val dashboard: DashboardMetrics? = null,
     val baseCurrencyEntity: CurrencyEntity = Iso4217Data.currencies.first(),
     val isLocked: Boolean = false,
-    val toastMessage: String? = null
+    val toastMessage: String? = null,
+    val toastBanner: ToastBanner? = null
 )
 
 private data class CoreSlice(
@@ -89,7 +100,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
     val reportExporter = container.reportExporter
 
     private val _isLocked = MutableStateFlow(false)
-    private val _toast = MutableStateFlow<String?>(null)
+    private val _toast = MutableStateFlow<ToastBanner?>(null)
     private var lockCheckedOnLaunch = false
 
     private val coreFlow = combine(
@@ -217,7 +228,8 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
             dashboard = metrics,
             baseCurrencyEntity = baseCur,
             isLocked = locked,
-            toastMessage = toast
+            toastMessage = toast?.message,
+            toastBanner = toast
         )
     }.stateIn(
         scope = viewModelScope,
@@ -228,8 +240,8 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
     init {
         viewModelScope.launch {
             settingsRepo.settingsFlow.first().let { s ->
-                val shouldLock = s.lockMode != com.example.data.prefs.LockMode.OFF &&
-                    (s.lockMode == com.example.data.prefs.LockMode.BIOMETRIC || !s.pinHash.isNullOrBlank())
+                val shouldLock = s.lockMode != LockMode.OFF &&
+                    (s.lockMode.usesBiometric() || !s.pinHash.isNullOrBlank())
                 if (!lockCheckedOnLaunch && shouldLock) {
                     _isLocked.value = true
                 }
@@ -247,8 +259,8 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
     fun onAppForegrounded() {
         viewModelScope.launch {
             val s = settingsRepo.settingsFlow.first()
-            val shouldLock = s.lockMode != com.example.data.prefs.LockMode.OFF &&
-                (s.lockMode == com.example.data.prefs.LockMode.BIOMETRIC || !s.pinHash.isNullOrBlank())
+            val shouldLock = s.lockMode != LockMode.OFF &&
+                (s.lockMode.usesBiometric() || !s.pinHash.isNullOrBlank())
             if (shouldLock && s.lastBackgroundAtMs > 0L) {
                 val elapsedSec = (System.currentTimeMillis() - s.lastBackgroundAtMs) / 1000L
                 if (elapsedSec >= s.lockTimeoutSeconds) {
@@ -269,8 +281,21 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         _isLocked.value = false
     }
 
-    fun showToast(msg: String) {
-        _toast.value = msg
+    fun showToast(msg: String, type: ToastType? = null) {
+        val resolved = type ?: classifyToast(msg)
+        _toast.value = ToastBanner(message = msg, type = resolved)
+    }
+
+    private fun classifyToast(msg: String): ToastType {
+        val low = msg.lowercase()
+        return when {
+            low.contains("মুছে") || low.contains("deleted") || low.contains("removed") || low.contains("রিসেট") || low.contains("reset") -> ToastType.DELETED
+            low.contains("অসংরক্ষিত") || low.contains("unsaved") || low.contains("discard") || low.contains("বাতিল") -> ToastType.UNSAVED
+            low.contains("আপডেট") || low.contains("সম্পাদিত") || low.contains("edited") || low.contains("updated") || low.contains("পরিবর্তন") -> ToastType.EDITED
+            low.contains("আগেই আছে") || low.contains("prevented") || low.contains("প্রয়োজন") || low.contains("required") || low.contains("failed") || low.contains("could not") || low.contains("সক্রিয় নেই") || low.contains("not enrolled") || low.contains("ব্যর্থ") || low.contains("আবার ব্যাক") || low.contains("press back") -> ToastType.WARNING
+            low.contains("সংরক্ষিত") || low.contains("saved") || low.contains("created") || low.contains("তৈরি") || low.contains("সক্রিয়") || low.contains("enabled") || low.contains("applied") || low.contains("সম্পন্ন") || low.contains("সেট হয়েছে") || low.contains("recorded") || low.contains("added") || low.contains("copied") || low.contains("কপি") -> ToastType.SAVED
+            else -> ToastType.INFO
+        }
     }
 
     fun clearToast() {
@@ -333,6 +358,23 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         settingsRepo.setThemeMode(mode)
         repo.upsertAppSetting("theme_mode", mode.name)
     }
+    fun cycleThemeMode() = viewModelScope.launch {
+        val cur = uiState.value.settings.themeMode
+        val next = when (cur) {
+            AppThemeMode.LIGHT -> AppThemeMode.DARK
+            AppThemeMode.DARK -> AppThemeMode.AMOLED
+            AppThemeMode.AMOLED -> AppThemeMode.LIGHT
+        }
+        settingsRepo.setThemeMode(next)
+        repo.upsertAppSetting("theme_mode", next.name)
+        val isBn = uiState.value.settings.language == "bn"
+        val label = when (next) {
+            AppThemeMode.LIGHT -> if (isBn) "লাইট গ্লাস থিম চালু" else "Light Glass Theme"
+            AppThemeMode.DARK -> if (isBn) "ডার্ক গ্লাস থিম চালু" else "Dark Glass Theme"
+            AppThemeMode.AMOLED -> if (isBn) "AMOLED ব্ল্যাক থিম চালু" else "AMOLED Glass Theme"
+        }
+        showToast(label, ToastType.INFO)
+    }
     fun setAccent(accent: AppAccent) = viewModelScope.launch {
         settingsRepo.setAccent(accent)
         repo.upsertAppSetting("accent", accent.name)
@@ -358,17 +400,42 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         settingsRepo.setUseBengaliDigits(use)
         repo.upsertAppSetting("bengali_digits", use.toString())
     }
-    fun setPin(pin: String?, keepBiometric: Boolean = uiState.value.settings.biometricEnabled) = viewModelScope.launch {
-        if (pin.isNullOrBlank()) settingsRepo.setPin(null, null, keepBiometric)
+    fun setPin(
+        pin: String?,
+        keepBiometric: Boolean = uiState.value.settings.lockMode.usesBiometric(),
+        preferFace: Boolean = uiState.value.settings.lockMode == LockMode.FACE || uiState.value.settings.lockMode == LockMode.PIN_AND_FACE
+    ) = viewModelScope.launch {
+        if (pin.isNullOrBlank()) settingsRepo.setPin(null, null, keepBiometric, preferFace)
         else {
             val (h, salt) = SecurityManager.hashPin(pin)
-            settingsRepo.setPin(h, salt, keepBiometric)
+            settingsRepo.setPin(h, salt, keepBiometric, preferFace)
         }
-        repo.upsertAppSetting("lock_mode", if (pin.isNullOrBlank()) (if (keepBiometric) "BIOMETRIC" else "OFF") else (if (keepBiometric) "PIN_AND_BIOMETRIC" else "PIN"))
+        val modeName = when {
+            pin.isNullOrBlank() && keepBiometric && preferFace -> LockMode.FACE.name
+            pin.isNullOrBlank() && keepBiometric -> LockMode.BIOMETRIC.name
+            pin.isNullOrBlank() -> LockMode.OFF.name
+            keepBiometric && preferFace -> LockMode.PIN_AND_FACE.name
+            keepBiometric -> LockMode.PIN_AND_BIOMETRIC.name
+            else -> LockMode.PIN.name
+        }
+        repo.upsertAppSetting("lock_mode", modeName)
     }
-    fun setLockMode(mode: com.example.data.prefs.LockMode) = viewModelScope.launch {
+    fun setLockMode(mode: LockMode) = viewModelScope.launch {
         settingsRepo.setLockMode(mode)
         repo.upsertAppSetting("lock_mode", mode.name)
+    }
+    fun setAutoFallbackEnabled(enabled: Boolean) = viewModelScope.launch {
+        settingsRepo.setAutoFallbackEnabled(enabled)
+        repo.upsertAppSetting("auto_fallback_enabled", enabled.toString())
+    }
+    fun setMaxLockAttempts(attempts: Int) = viewModelScope.launch {
+        settingsRepo.setMaxLockAttempts(attempts)
+        repo.upsertAppSetting("max_lock_attempts", attempts.toString())
+    }
+    fun toggleHideBalances() = viewModelScope.launch {
+        val next = !uiState.value.settings.hideBalances
+        settingsRepo.setHideBalances(next)
+        repo.upsertAppSetting("hide_balances", next.toString())
     }
     fun setBgStyle(style: com.example.data.prefs.BgStyle) = viewModelScope.launch {
         settingsRepo.setBgStyle(style)

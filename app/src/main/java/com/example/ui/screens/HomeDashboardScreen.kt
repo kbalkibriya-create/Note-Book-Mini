@@ -1,5 +1,7 @@
 package com.example.ui.screens
 
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.*
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -14,7 +16,6 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.*
 import androidx.compose.material.icons.outlined.Notifications
-import androidx.compose.material.icons.outlined.Settings
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -22,6 +23,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
@@ -44,12 +46,15 @@ import com.example.ui.vm.AppUiState
 fun HomeDashboardScreen(
     state: AppUiState,
     onNavigate: (String) -> Unit,
+    onCycleTheme: () -> Unit,
+    onTogglePrivacy: () -> Unit,
     modifier: Modifier = Modifier
 ) {
     val s = LocalStrings.current
     val fc = LocalFinanceColors.current
     val settings = LocalGlassSettings.current
     val isDark = settings.themeMode != AppThemeMode.LIGHT
+    val hideBal = settings.hideBalances
     val baseCur = state.baseCurrencyEntity
     val isBn = s.isBn
     val bnDigits = state.settings.useBengaliDigits
@@ -58,17 +63,44 @@ fun HomeDashboardScreen(
     val (curY, curM) = remember { DateUtil.currentYearMonth() }
     val curMonthKey = remember { DateUtil.yearMonthKey(curY, curM) }
 
-    val fmt = { minor: Long -> Money.format(minor, baseCur.symbol, baseCur.decimalDigits, bnDigits) }
+    val fmt = { minor: Long ->
+        if (hideBal) "${baseCur.symbol} ••••"
+        else Money.format(minor, baseCur.symbol, baseCur.decimalDigits, bnDigits)
+    }
     var selectedChartTab by remember { mutableIntStateOf(0) }
+
+    // Theme icon rotates smoothly when theme mode changes
+    val themeIcon = when (settings.themeMode) {
+        AppThemeMode.LIGHT -> Icons.Filled.LightMode
+        AppThemeMode.DARK -> Icons.Filled.DarkMode
+        AppThemeMode.AMOLED -> Icons.Filled.Bedtime
+    }
+    val themeTint by animateColorAsState(
+        targetValue = when (settings.themeMode) {
+            AppThemeMode.LIGHT -> Color(0xFFD97706)
+            AppThemeMode.DARK -> Color(0xFF93C5FD)
+            AppThemeMode.AMOLED -> GoldLight
+        },
+        label = "themeIconTint"
+    )
+    val themeRot by animateFloatAsState(
+        targetValue = when (settings.themeMode) {
+            AppThemeMode.LIGHT -> 0f
+            AppThemeMode.DARK -> 180f
+            AppThemeMode.AMOLED -> 360f
+        },
+        animationSpec = spring(dampingRatio = Spring.DampingRatioMediumBouncy, stiffness = Spring.StiffnessLow),
+        label = "themeRot"
+    )
 
     LazyColumn(
         modifier = modifier
             .fillMaxSize()
             .background(Color.Transparent),
-        contentPadding = PaddingValues(bottom = 112.dp),
+        contentPadding = PaddingValues(bottom = 114.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp)
     ) {
-        // 1. iOS Glass Header + Glossy Royal Blue & Gold Hero Balance Card
+        // 1. iOS Glass Header (Search, Theme Toggle, Reminders — NO Settings icon here; Settings lives strictly in bottom dock)
         item {
             Column(
                 modifier = Modifier
@@ -77,7 +109,6 @@ fun HomeDashboardScreen(
                     .padding(start = 16.dp, end = 16.dp, top = 12.dp),
                 verticalArrangement = Arrangement.spacedBy(14.dp)
             ) {
-                // Top identity bar floating directly over blurred backdrop
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     verticalAlignment = Alignment.CenterVertically
@@ -86,7 +117,7 @@ fun HomeDashboardScreen(
                         modifier = Modifier
                             .size(50.dp)
                             .background(Color.White.copy(alpha = if (isDark) 0.16f else 0.72f), RoundedCornerShape(16.dp))
-                            .border(1.2.dp, GoldAccent.copy(alpha = 0.75f), RoundedCornerShape(16.dp)),
+                            .border(1.3.dp, GoldAccent.copy(alpha = 0.78f), RoundedCornerShape(16.dp)),
                         contentAlignment = Alignment.Center
                     ) {
                         Image(
@@ -132,7 +163,7 @@ fun HomeDashboardScreen(
                             overflow = TextOverflow.Ellipsis
                         )
                     }
-                    // Frosted circular action buttons
+                    // Header Action Pills: Search, Live Theme Switcher, Reminders (Settings only in bottom nav)
                     GlassIconPill(
                         icon = Icons.Filled.Search,
                         contentDescription = s.searchTitle,
@@ -140,7 +171,16 @@ fun HomeDashboardScreen(
                         tag = "dashboard_search_btn",
                         onClick = { onNavigate(Routes.SEARCH) }
                     )
-                    Spacer(Modifier.width(4.dp))
+                    Spacer(Modifier.width(6.dp))
+                    GlassIconPill(
+                        icon = themeIcon,
+                        contentDescription = if (isBn) "থিম পরিবর্তন" else "Switch Theme",
+                        tint = themeTint,
+                        tag = "dashboard_theme_toggle_btn",
+                        iconRotation = themeRot,
+                        onClick = onCycleTheme
+                    )
+                    Spacer(Modifier.width(6.dp))
                     GlassIconPill(
                         icon = Icons.Outlined.Notifications,
                         contentDescription = s.remindersTitle,
@@ -148,74 +188,147 @@ fun HomeDashboardScreen(
                         tag = "dashboard_reminders_btn",
                         onClick = { onNavigate(Routes.REMINDERS) }
                     )
-                    Spacer(Modifier.width(4.dp))
-                    GlassIconPill(
-                        icon = Icons.Outlined.Settings,
-                        contentDescription = s.settingsTitle,
-                        tint = MaterialTheme.colorScheme.onBackground,
-                        tag = "dashboard_settings_btn",
-                        onClick = { onNavigate(Routes.SETTINGS) }
-                    )
                 }
 
                 // Glossy Translucent Royal Blue & Gold Hero Balance Card
+                val incomeMinor = m?.totalIncomeMinor ?: 0L
+                val expenseMinor = m?.totalExpenseMinor ?: 0L
+                val spendRatio = if (incomeMinor > 0L) (expenseMinor.toDouble() / incomeMinor.toDouble()).toFloat().coerceIn(0f, 1f) else 0f
+                val spendPct = (spendRatio * 100).toInt()
+                val remainingFromIncome = incomeMinor - expenseMinor
+                val healthLabel = when {
+                    incomeMinor == 0L && expenseMinor == 0L -> if (isBn) "হিসাব শুরু করুন" else "Ready"
+                    remainingFromIncome > 0L && spendPct <= 70 -> if (isBn) "স্বাস্থ্যকর সঞ্চয়" else "Healthy Surplus"
+                    remainingFromIncome >= 0L -> if (isBn) "ভারসাম্যপূর্ণ" else "Balanced"
+                    else -> if (isBn) "আয়ের চেয়ে ব্যয় বেশি" else "Over Income"
+                }
+                val healthColor = when {
+                    remainingFromIncome > 0L && spendPct <= 70 -> Color(0xFF4ADE80)
+                    remainingFromIncome >= 0L -> GoldLight
+                    else -> Color(0xFFFF8A80)
+                }
+
                 Box(
                     modifier = Modifier
                         .fillMaxWidth()
                         .clip(RoundedCornerShape(28.dp))
                         .background(
                             Brush.linearGradient(
-                                colors = listOf(
-                                    fc.navyDeep.copy(alpha = 0.90f),
-                                    RoyalBlue.copy(alpha = 0.88f),
-                                    Color(0xFF1A60CC).copy(alpha = 0.86f)
-                                )
+                                colors = if (settings.themeMode == AppThemeMode.AMOLED) {
+                                    listOf(Color(0xFF0A1428), Color(0xFF0F2654), Color(0xFF1A3A73))
+                                } else {
+                                    listOf(
+                                        fc.navyDeep.copy(alpha = 0.92f),
+                                        RoyalBlue.copy(alpha = 0.90f),
+                                        Color(0xFF1A60CC).copy(alpha = 0.88f)
+                                    )
+                                }
                             )
                         )
                         .border(
-                            width = 1.3.dp,
+                            width = 1.4.dp,
                             brush = Brush.linearGradient(
-                                listOf(Color.White.copy(alpha = 0.55f), GoldLight.copy(alpha = 0.65f), Color.White.copy(alpha = 0.14f))
+                                listOf(Color.White.copy(alpha = 0.62f), GoldLight.copy(alpha = 0.72f), Color.White.copy(alpha = 0.14f))
                             ),
                             shape = RoundedCornerShape(28.dp)
                         )
                         .padding(20.dp)
                 ) {
-                    Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
+                    Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                         Row(
                             modifier = Modifier.fillMaxWidth(),
                             horizontalArrangement = Arrangement.SpaceBetween,
                             verticalAlignment = Alignment.CenterVertically
                         ) {
-                            Text(
-                                text = s.availableBalance,
-                                style = MaterialTheme.typography.labelLarge,
-                                color = GoldLight,
-                                fontWeight = FontWeight.SemiBold
-                            )
+                            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                Text(
+                                    text = s.availableBalance,
+                                    style = MaterialTheme.typography.labelLarge,
+                                    color = GoldLight,
+                                    fontWeight = FontWeight.SemiBold
+                                )
+                                IconButton(
+                                    onClick = onTogglePrivacy,
+                                    modifier = Modifier.testTag("balance_privacy_toggle")
+                                ) {
+                                    Icon(
+                                        imageVector = if (hideBal) Icons.Filled.VisibilityOff else Icons.Filled.Visibility,
+                                        contentDescription = if (isBn) "ব্যালেন্স লুকান/দেখান" else "Hide/Show Balance",
+                                        tint = Color.White.copy(alpha = 0.82f),
+                                        modifier = Modifier.size(19.dp)
+                                    )
+                                }
+                            }
                             Surface(
                                 shape = RoundedCornerShape(50),
                                 color = Color.White.copy(alpha = 0.16f),
-                                border = BorderStroke(1.dp, Color.White.copy(alpha = 0.30f)),
+                                border = BorderStroke(1.dp, healthColor.copy(alpha = 0.55f)),
                                 modifier = Modifier.clickable { onNavigate(Routes.CURRENCY) }
                             ) {
                                 Text(
-                                    text = "${baseCur.flagEmoji} ${s.offlineBadge} • v2.0.1",
+                                    text = "${baseCur.flagEmoji} $healthLabel",
                                     style = MaterialTheme.typography.labelSmall,
-                                    color = Color.White,
+                                    color = healthColor,
+                                    fontWeight = FontWeight.Bold,
                                     modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
                                 )
                             }
                         }
+
                         Text(
                             text = fmt(m?.availableBalanceMinor ?: 0L),
-                            fontFamily = if (bnDigits) HindSiliguriFamily else DisplayNumberFamily,
+                            fontFamily = if (bnDigits && !hideBal) HindSiliguriFamily else DisplayNumberFamily,
                             fontSize = 33.sp,
                             fontWeight = FontWeight.ExtraBold,
                             color = Color.White,
                             modifier = Modifier.testTag("dashboard_available_balance")
                         )
+
+                        // Live Income − Expense Visual Ratio Bar
+                        Column(verticalArrangement = Arrangement.spacedBy(5.dp)) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween
+                            ) {
+                                Text(
+                                    text = if (isBn)
+                                        "আয় থেকে খরচ: ${if (bnDigits) Money.toBengaliDigits(spendPct.toString()) else spendPct}%"
+                                    else
+                                        "Spent of Income: $spendPct%",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = Color.White.copy(alpha = 0.86f)
+                                )
+                                Text(
+                                    text = if (isBn) "বাকি আয়: ${fmt(remainingFromIncome)}" else "Left: ${fmt(remainingFromIncome)}",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = healthColor,
+                                    fontWeight = FontWeight.Bold
+                                )
+                            }
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(7.dp)
+                                    .clip(RoundedCornerShape(50))
+                                    .background(Color.White.copy(alpha = 0.20f))
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .fillMaxHeight()
+                                        .fillMaxWidth(spendRatio)
+                                        .clip(RoundedCornerShape(50))
+                                        .background(
+                                            Brush.horizontalGradient(
+                                                if (spendPct > 90) listOf(Color(0xFFFB923C), Color(0xFFEF4444))
+                                                else listOf(Color(0xFF34D399), GoldLight)
+                                            )
+                                        )
+                                )
+                            }
+                        }
+
                         HorizontalDivider(color = Color.White.copy(alpha = 0.18f))
+
                         Row(
                             modifier = Modifier.fillMaxWidth(),
                             horizontalArrangement = Arrangement.spacedBy(12.dp),
@@ -223,11 +336,12 @@ fun HomeDashboardScreen(
                         ) {
                             HeroMiniMetric(
                                 label = s.totalIncome,
-                                value = fmt(m?.totalIncomeMinor ?: 0L),
+                                value = fmt(incomeMinor),
                                 icon = Icons.Filled.ArrowDownward,
                                 topColor = Color(0xFF34D399),
                                 bottomColor = Color(0xFF047857),
-                                useLatinFont = !bnDigits,
+                                useLatinFont = !bnDigits || hideBal,
+                                animPhase = 0,
                                 modifier = Modifier
                                     .weight(1f)
                                     .clip(RoundedCornerShape(14.dp))
@@ -238,16 +352,17 @@ fun HomeDashboardScreen(
                             Box(
                                 modifier = Modifier
                                     .width(1.dp)
-                                    .height(40.dp)
+                                    .height(42.dp)
                                     .background(Color.White.copy(alpha = 0.22f))
                             )
                             HeroMiniMetric(
                                 label = s.totalExpense,
-                                value = fmt(m?.totalExpenseMinor ?: 0L),
+                                value = fmt(expenseMinor),
                                 icon = Icons.Filled.ArrowUpward,
                                 topColor = Color(0xFFFB7185),
                                 bottomColor = Color(0xFFBE123C),
-                                useLatinFont = !bnDigits,
+                                useLatinFont = !bnDigits || hideBal,
+                                animPhase = 450,
                                 modifier = Modifier
                                     .weight(1f)
                                     .clip(RoundedCornerShape(14.dp))
@@ -265,9 +380,7 @@ fun HomeDashboardScreen(
         if ((m?.unconvertedCount ?: 0) > 0) {
             item {
                 GlassCard(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 16.dp),
+                    modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp),
                     cornerRadius = 18.dp,
                     tintOverride = fc.warningContainer.copy(alpha = 0.85f),
                     onClick = { onNavigate(Routes.CURRENCY) }
@@ -289,12 +402,10 @@ fun HomeDashboardScreen(
             }
         }
 
-        // 2. Remaining Main Summary Cards (3D glossy icons + glass cards)
+        // 2. Remaining Summary Cards with Live Animated 3D Icons
         item {
             Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 16.dp),
+                modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp),
                 horizontalArrangement = Arrangement.spacedBy(10.dp)
             ) {
                 SmallSummaryGlassCard(
@@ -303,7 +414,8 @@ fun HomeDashboardScreen(
                     icon = Icons.Filled.Savings,
                     topColor = GoldLight,
                     bottomColor = GoldDeep,
-                    useLatinFont = !bnDigits,
+                    useLatinFont = !bnDigits || hideBal,
+                    animOffsetMs = 0,
                     onClick = { onNavigate(Routes.SAVINGS) },
                     modifier = Modifier.weight(1f).testTag("dashboard_savings_card")
                 )
@@ -313,7 +425,8 @@ fun HomeDashboardScreen(
                     icon = Icons.Filled.History,
                     topColor = RoyalBlueBright,
                     bottomColor = RoyalBlue,
-                    useLatinFont = !bnDigits,
+                    useLatinFont = !bnDigits || hideBal,
+                    animOffsetMs = 300,
                     onClick = { onNavigate(Routes.REPORTS) },
                     modifier = Modifier.weight(1f).testTag("dashboard_prev_month_card")
                 )
@@ -323,19 +436,18 @@ fun HomeDashboardScreen(
                     icon = Icons.Filled.CalendarToday,
                     topColor = Color(0xFF34D399),
                     bottomColor = Color(0xFF047857),
-                    useLatinFont = !bnDigits,
+                    useLatinFont = !bnDigits || hideBal,
+                    animOffsetMs = 600,
                     onClick = { onNavigate(Routes.REPORTS) },
                     modifier = Modifier.weight(1f).testTag("dashboard_curr_month_card")
                 )
             }
         }
 
-        // 3. 8 Quick Actions Grid (2x4) with 3D Glossy Icons inside GlassCard
+        // 3. 8 Quick Actions Grid with Staggered Live Floating 3D Icons
         item {
             GlassCard(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 16.dp),
+                modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp),
                 cornerRadius = 26.dp
             ) {
                 Column(
@@ -348,14 +460,14 @@ fun HomeDashboardScreen(
                         fontWeight = FontWeight.Bold
                     )
                     val actions = listOf(
-                        QAction3D(s.addIncome, Icons.Filled.ArrowDownward, Color(0xFF34D399), Color(0xFF047857), Routes.ADD_INCOME, "qa_income"),
-                        QAction3D(s.addExpense, Icons.Filled.ArrowUpward, Color(0xFFFB7185), Color(0xFFBE123C), Routes.ADD_EXPENSE, "qa_expense"),
-                        QAction3D(s.addRent, Icons.Filled.Home, RoyalBlueBright, RoyalBlue, Routes.RENT, "qa_rent"),
-                        QAction3D(s.addMarket, Icons.Filled.ShoppingCart, Color(0xFFFB923C), Color(0xFFC2410C), Routes.MARKET, "qa_market"),
-                        QAction3D(s.addBill, Icons.Filled.ReceiptLong, Color(0xFF818CF8), Color(0xFF3730A3), Routes.BILLS, "qa_bill"),
-                        QAction3D(s.addLoan, Icons.Filled.Handshake, Color(0xFFC084FC), Color(0xFF6B21A8), Routes.LOANS, "qa_loan"),
-                        QAction3D(s.addNote, Icons.Filled.EditNote, Color(0xFF2DD4BF), Color(0xFF0F766E), Routes.NOTEBOOK, "qa_note"),
-                        QAction3D(s.addPhoto, Icons.Filled.PhotoCamera, Color(0xFF38BDF8), Color(0xFF0369A1), Routes.GALLERY, "qa_photo")
+                        QAction3D(s.addIncome, Icons.Filled.ArrowDownward, Color(0xFF34D399), Color(0xFF047857), Routes.ADD_INCOME, "qa_income", 0),
+                        QAction3D(s.addExpense, Icons.Filled.ArrowUpward, Color(0xFFFB7185), Color(0xFFBE123C), Routes.ADD_EXPENSE, "qa_expense", 180),
+                        QAction3D(s.addRent, Icons.Filled.Home, RoyalBlueBright, RoyalBlue, Routes.RENT, "qa_rent", 360),
+                        QAction3D(s.addMarket, Icons.Filled.ShoppingCart, Color(0xFFFB923C), Color(0xFFC2410C), Routes.MARKET, "qa_market", 540),
+                        QAction3D(s.addBill, Icons.Filled.ReceiptLong, Color(0xFF818CF8), Color(0xFF3730A3), Routes.BILLS, "qa_bill", 720),
+                        QAction3D(s.addLoan, Icons.Filled.Handshake, Color(0xFFC084FC), Color(0xFF6B21A8), Routes.LOANS, "qa_loan", 900),
+                        QAction3D(s.addNote, Icons.Filled.EditNote, Color(0xFF2DD4BF), Color(0xFF0F766E), Routes.NOTEBOOK, "qa_note", 1080),
+                        QAction3D(s.addPhoto, Icons.Filled.PhotoCamera, Color(0xFF38BDF8), Color(0xFF0369A1), Routes.GALLERY, "qa_photo", 1260)
                     )
                     actions.chunked(4).forEach { row ->
                         Row(
@@ -380,7 +492,9 @@ fun HomeDashboardScreen(
                                         contentDescription = qa.label,
                                         size = 48.dp,
                                         iconSize = 23.dp,
-                                        cornerRadius = 15.dp
+                                        cornerRadius = 15.dp,
+                                        liveAnimation = Icon3DAnimation.FLOAT,
+                                        animPhaseOffsetMs = qa.phaseMs
                                     )
                                     Text(
                                         text = qa.label,
@@ -402,9 +516,7 @@ fun HomeDashboardScreen(
         if (state.settings.showChartsOnDashboard && m != null) {
             item {
                 GlassCard(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 16.dp),
+                    modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp),
                     cornerRadius = 24.dp
                 ) {
                     Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -479,9 +591,7 @@ fun HomeDashboardScreen(
                 val pct = if (target > 0L) ((cur.toDouble() / target.toDouble()).toFloat()).coerceIn(0f, 1f) else 0f
                 val pctInt = (pct * 100).toInt()
                 GlassCard(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 16.dp),
+                    modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp),
                     cornerRadius = 22.dp,
                     onClick = { onNavigate(Routes.SAVINGS) }
                 ) {
@@ -498,7 +608,8 @@ fun HomeDashboardScreen(
                                     bottomColor = GoldDeep,
                                     size = 36.dp,
                                     iconSize = 19.dp,
-                                    cornerRadius = 11.dp
+                                    cornerRadius = 11.dp,
+                                    liveAnimation = Icon3DAnimation.BREATHE
                                 )
                                 Text(s.savingsProgress, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
                             }
@@ -512,10 +623,7 @@ fun HomeDashboardScreen(
                         }
                         LinearProgressIndicator(
                             progress = { pct },
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .height(10.dp)
-                                .clip(RoundedCornerShape(50)),
+                            modifier = Modifier.fillMaxWidth().height(10.dp).clip(RoundedCornerShape(50)),
                             color = GoldAccent,
                             trackColor = fc.goldContainer.copy(alpha = 0.65f)
                         )
@@ -544,9 +652,7 @@ fun HomeDashboardScreen(
                     val ratio = if (b.limitMinor > 0L) (spent.toDouble() / b.limitMinor.toDouble()).toFloat().coerceIn(0f, 1.2f) else 0f
                     val isWarn = ratio * 100 >= b.warningPercent
                     GlassCard(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = 16.dp),
+                        modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp),
                         cornerRadius = 22.dp,
                         onClick = { onNavigate(Routes.BUDGETS) }
                     ) {
@@ -566,11 +672,7 @@ fun HomeDashboardScreen(
                                 color = if (isWarn) fc.expense else MaterialTheme.colorScheme.primary,
                                 trackColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.6f)
                             )
-                            Text(
-                                "${fmt(spent)} / ${fmt(b.limitMinor)}",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
+                            Text("${fmt(spent)} / ${fmt(b.limitMinor)}", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                         }
                     }
                 }
@@ -624,9 +726,7 @@ fun HomeDashboardScreen(
                 val cur = state.currenciesByCode[bill.currencyCode] ?: baseCur
                 val rem = Money.safeSubtract(bill.amountMinor, bill.paidMinor).coerceAtLeast(0L)
                 GlassCard(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 16.dp),
+                    modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp),
                     cornerRadius = 18.dp,
                     onClick = { onNavigate(Routes.BILLS) }
                 ) {
@@ -652,7 +752,7 @@ fun HomeDashboardScreen(
                             )
                         }
                         Text(
-                            Money.format(rem, cur.symbol, cur.decimalDigits, bnDigits),
+                            if (hideBal) "${cur.symbol} •••" else Money.format(rem, cur.symbol, cur.decimalDigits, bnDigits),
                             style = MaterialTheme.typography.titleSmall,
                             color = fc.expense,
                             fontWeight = FontWeight.Bold
@@ -677,7 +777,7 @@ fun HomeDashboardScreen(
                                 Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                                     Text("${cur?.flagEmoji ?: ""} ${cb.currencyCode}", fontFamily = PlusJakartaFamily, style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold)
                                     Text(
-                                        Money.format(cb.netBalanceMinor, cur?.symbol ?: cb.currencyCode, cur?.decimalDigits ?: 2, bnDigits),
+                                        if (hideBal) "••••" else Money.format(cb.netBalanceMinor, cur?.symbol ?: cb.currencyCode, cur?.decimalDigits ?: 2, bnDigits),
                                         style = MaterialTheme.typography.titleSmall,
                                         color = if (cb.netBalanceMinor >= 0) fc.income else fc.expense
                                     )
@@ -710,10 +810,11 @@ fun HomeDashboardScreen(
                             icon = Icons.Filled.AccountBalanceWallet,
                             topColor = RoyalBlueBright,
                             bottomColor = RoyalBlue,
-                            size = 54.dp,
+                            size = 56.dp,
                             iconSize = 28.dp,
                             cornerRadius = 18.dp,
-                            iconTint = GoldLight
+                            iconTint = GoldLight,
+                            liveAnimation = Icon3DAnimation.FLOAT
                         )
                         Text(s.noTransactionsTitle, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold, textAlign = TextAlign.Center)
                         Text(s.noTransactionsDesc, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, textAlign = TextAlign.Center)
@@ -751,7 +852,8 @@ private data class QAction3D(
     val topColor: Color,
     val bottomColor: Color,
     val route: String,
-    val tag: String
+    val tag: String,
+    val phaseMs: Int
 )
 
 @Composable
@@ -760,21 +862,29 @@ private fun GlassIconPill(
     contentDescription: String,
     tint: Color,
     tag: String,
+    iconRotation: Float = 0f,
     onClick: () -> Unit
 ) {
     val isDark = LocalGlassSettings.current.themeMode != AppThemeMode.LIGHT
     Box(
         modifier = Modifier
             .minimumInteractiveComponentSize()
-            .size(40.dp)
+            .size(42.dp)
             .clip(CircleShape)
-            .background(if (isDark) Color.White.copy(alpha = 0.14f) else Color.White.copy(alpha = 0.72f))
-            .border(1.dp, if (isDark) Color.White.copy(alpha = 0.24f) else Color.White, CircleShape)
+            .background(if (isDark) Color.White.copy(alpha = 0.16f) else Color.White.copy(alpha = 0.80f))
+            .border(1.1.dp, if (isDark) Color.White.copy(alpha = 0.28f) else Color.White, CircleShape)
             .testTag(tag)
             .clickable(onClick = onClick),
         contentAlignment = Alignment.Center
     ) {
-        Icon(icon, contentDescription = contentDescription, tint = tint, modifier = Modifier.size(20.dp))
+        Icon(
+            imageVector = icon,
+            contentDescription = contentDescription,
+            tint = tint,
+            modifier = Modifier
+                .size(21.dp)
+                .graphicsLayer { rotationZ = iconRotation }
+        )
     }
 }
 
@@ -786,6 +896,7 @@ private fun HeroMiniMetric(
     topColor: Color,
     bottomColor: Color,
     useLatinFont: Boolean,
+    animPhase: Int,
     modifier: Modifier = Modifier
 ) {
     Row(
@@ -797,9 +908,11 @@ private fun HeroMiniMetric(
             icon = icon,
             topColor = topColor,
             bottomColor = bottomColor,
-            size = 32.dp,
-            iconSize = 16.dp,
-            cornerRadius = 11.dp
+            size = 34.dp,
+            iconSize = 17.dp,
+            cornerRadius = 11.dp,
+            liveAnimation = Icon3DAnimation.BREATHE,
+            animPhaseOffsetMs = animPhase
         )
         Column(verticalArrangement = Arrangement.spacedBy(1.dp)) {
             Text(label, style = MaterialTheme.typography.labelSmall, color = Color.White.copy(alpha = 0.85f), maxLines = 1)
@@ -824,23 +937,22 @@ private fun SmallSummaryGlassCard(
     topColor: Color,
     bottomColor: Color,
     useLatinFont: Boolean,
+    animOffsetMs: Int,
     onClick: () -> Unit,
     modifier: Modifier = Modifier
 ) {
-    GlassCard(
-        modifier = modifier,
-        cornerRadius = 20.dp,
-        onClick = onClick
-    ) {
+    GlassCard(modifier = modifier, cornerRadius = 20.dp, onClick = onClick) {
         Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(7.dp)) {
             Icon3DBadge(
                 icon = icon,
                 topColor = topColor,
                 bottomColor = bottomColor,
                 contentDescription = title,
-                size = 34.dp,
-                iconSize = 17.dp,
-                cornerRadius = 11.dp
+                size = 36.dp,
+                iconSize = 18.dp,
+                cornerRadius = 12.dp,
+                liveAnimation = Icon3DAnimation.BREATHE,
+                animPhaseOffsetMs = animOffsetMs
             )
             Text(title, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
             Text(
@@ -867,11 +979,7 @@ private fun StatusAlertGlassCard(
     onClick: () -> Unit,
     modifier: Modifier = Modifier
 ) {
-    GlassCard(
-        modifier = modifier,
-        cornerRadius = 20.dp,
-        onClick = onClick
-    ) {
+    GlassCard(modifier = modifier, cornerRadius = 20.dp, onClick = onClick) {
         Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 Icon3DBadge(
@@ -879,9 +987,10 @@ private fun StatusAlertGlassCard(
                     topColor = topColor,
                     bottomColor = bottomColor,
                     contentDescription = title,
-                    size = 30.dp,
+                    size = 32.dp,
                     iconSize = 16.dp,
-                    cornerRadius = 10.dp
+                    cornerRadius = 10.dp,
+                    liveAnimation = Icon3DAnimation.BREATHE
                 )
                 Text(title, style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
             }

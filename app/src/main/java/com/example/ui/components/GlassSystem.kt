@@ -2,11 +2,15 @@ package com.example.ui.components
 
 import android.content.Intent
 import android.net.Uri
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.*
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -16,8 +20,7 @@ import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.Verified
 import androidx.compose.material3.*
-import androidx.compose.runtime.Composable
-import androidx.compose.runtime.compositionLocalOf
+import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.blur
@@ -25,6 +28,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.*
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -46,8 +50,11 @@ import kotlin.math.sin
 
 val LocalGlassSettings = compositionLocalOf { UserSettings() }
 
+enum class Icon3DAnimation { NONE, BREATHE, FLOAT, PULSE }
+
 /**
  * Full-display edge-to-edge blurred ambient backdrop supporting:
+ * - Animated theme-mode shifts (Light / Dark / AMOLED) blended with active Accent color
  * - Curated Gradient Color Palettes (6 presets)
  * - Procedural Default Textures (6 presets)
  * - Custom Gallery Photo with live blur intensity & readability scrim
@@ -61,14 +68,34 @@ fun GlassAppBackdrop(
     val isDark = settings.themeMode != AppThemeMode.LIGHT
     val isAmoled = settings.themeMode == AppThemeMode.AMOLED
     val blurDp = settings.blurIntensity.dp
-    val palette = bgColorsFor(settings.bgColorPreset, isDark, isAmoled)
+    val rawPalette = remember(settings.bgColorPreset, settings.themeMode, settings.accent) {
+        bgColorsFor(settings.bgColorPreset, settings.accent, isDark, isAmoled)
+    }
+
+    // Smoothly animate backdrop colors when user toggles Theme Mode or Accent!
+    val c0 by animateColorAsState(rawPalette[0], tween(360), label = "bg0")
+    val c1 by animateColorAsState(rawPalette[1], tween(360), label = "bg1")
+    val c2 by animateColorAsState(rawPalette[2], tween(360), label = "bg2")
+    val c3 by animateColorAsState(rawPalette[3], tween(360), label = "bg3")
+    val palette = listOf(c0, c1, c2, c3)
+
+    val scrimTarget = when {
+        settings.bgStyle == BgStyle.PHOTO && isAmoled -> Color.Black.copy(alpha = 0.62f)
+        settings.bgStyle == BgStyle.PHOTO && isDark -> Color(0xFF040A18).copy(alpha = 0.48f)
+        settings.bgStyle == BgStyle.PHOTO -> Color.White.copy(alpha = 0.28f)
+        isAmoled -> Color.Black.copy(alpha = 0.68f)
+        isDark -> Color(0xFF050D1E).copy(alpha = 0.34f)
+        else -> Color.White.copy(alpha = 0.14f)
+    }
+    val scrim by animateColorAsState(scrimTarget, tween(320), label = "scrim")
 
     Box(modifier = modifier.fillMaxSize()) {
-        // Layer 1: Background Visual (blurred cleanly behind foreground UI)
+        // Layer 1: Background Visual (GPU-accelerated blur layer behind crisp UI)
         Box(
             modifier = Modifier
                 .fillMaxSize()
-                .then(if (blurDp > 0.dp) Modifier.blur(blurDp * 0.65f) else Modifier)
+                .graphicsLayer { clip = true }
+                .then(if (blurDp > 0.dp && settings.bgStyle != BgStyle.TEXTURE) Modifier.blur(blurDp * 0.55f) else Modifier)
         ) {
             when (settings.bgStyle) {
                 BgStyle.PHOTO -> {
@@ -95,58 +122,59 @@ fun GlassAppBackdrop(
             }
         }
 
-        // Layer 2: Soft translucent scrim ensuring crisp Bengali & English readability
-        Box(
-            modifier = Modifier
-                .fillMaxSize()
-                .background(
-                    when {
-                        settings.bgStyle == BgStyle.PHOTO && isDark -> Color.Black.copy(alpha = 0.42f)
-                        settings.bgStyle == BgStyle.PHOTO && !isDark -> Color.White.copy(alpha = 0.30f)
-                        isAmoled -> Color.Black.copy(alpha = 0.55f)
-                        isDark -> Color(0xFF071124).copy(alpha = 0.25f)
-                        else -> Color.White.copy(alpha = 0.16f)
-                    }
-                )
-        )
+        // Layer 2: Theme-reactive readability scrim
+        Box(modifier = Modifier.fillMaxSize().background(scrim))
 
         // Layer 3: Foreground crisp app content
         content()
     }
 }
 
-private fun bgColorsFor(preset: BgColorPreset, isDark: Boolean, isAmoled: Boolean): List<Color> {
+private fun bgColorsFor(
+    preset: BgColorPreset,
+    accent: AppAccent,
+    isDark: Boolean,
+    isAmoled: Boolean
+): List<Color> {
+    val accentTint = when (accent) {
+        AppAccent.ROYAL_BLUE -> if (isDark) Color(0xFF1D62C9) else Color(0xFF91C2FF)
+        AppAccent.EMERALD_GOLD -> if (isDark) Color(0xFF0E7C66) else Color(0xFF88E5CC)
+        AppAccent.SAPPHIRE_AMBER -> if (isDark) Color(0xFF1E3A8A) else Color(0xFFA5B4FC)
+        AppAccent.CRIMSON_GOLD -> if (isDark) Color(0xFF9F1239) else Color(0xFFFDA4AF)
+        AppAccent.VIOLET_GLASS -> if (isDark) Color(0xFF6D28D9) else Color(0xFFC4B5FD)
+    }
+
     if (isAmoled) {
-        return listOf(Color(0xFF000000), Color(0xFF0A1428), Color(0xFF1A2B55), Color(0xFF2B2105))
+        return listOf(Color(0xFF000000), Color(0xFF050A14), accentTint.copy(alpha = 0.45f), Color(0xFF332605))
     }
     return when (preset) {
         BgColorPreset.ROYAL_OCEAN -> if (isDark)
-            listOf(Color(0xFF071530), Color(0xFF0D2D6B), Color(0xFF1656B0), Color(0xFFD49E00))
+            listOf(Color(0xFF061126), Color(0xFF0B224D), accentTint, Color(0xFFC99700))
         else
-            listOf(Color(0xFFEAF2FF), Color(0xFFD3E4FF), Color(0xFFA7CBFF), Color(0xFFFFEAB0))
+            listOf(Color(0xFFEAF3FF), Color(0xFFD2E4FF), accentTint, Color(0xFFFFEAB0))
 
         BgColorPreset.AURORA_GOLD -> if (isDark)
-            listOf(Color(0xFF0A162E), Color(0xFF183661), Color(0xFF8C6200), Color(0xFF216E66))
+            listOf(Color(0xFF071326), Color(0xFF142D52), Color(0xFF8C6200), accentTint)
         else
-            listOf(Color(0xFFFFF8E6), Color(0xFFFFE9AE), Color(0xFFCDE2FF), Color(0xFFC2F0E2))
+            listOf(Color(0xFFFFF8E6), Color(0xFFFFE9AE), Color(0xFFCDE2FF), Color(0xFFB5F0DF))
 
         BgColorPreset.PEARL_FROST -> if (isDark)
-            listOf(Color(0xFF111827), Color(0xFF1F2937), Color(0xFF374151), Color(0xFF4B5563))
+            listOf(Color(0xFF0D131F), Color(0xFF1A2332), accentTint.copy(alpha = 0.65f), Color(0xFF3D475B))
         else
-            listOf(Color(0xFFF8FAFF), Color(0xFFE8EEF8), Color(0xFFDCE7F7), Color(0xFFF3E8FF))
+            listOf(Color(0xFFF8FAFF), Color(0xFFE6EDF8), Color(0xFFDCE7F7), Color(0xFFF0E4FF))
 
         BgColorPreset.SUNSET_CORAL -> if (isDark)
-            listOf(Color(0xFF1E1233), Color(0xFF5A2147), Color(0xFF9E3A4A), Color(0xFFD17A22))
+            listOf(Color(0xFF170D29), Color(0xFF471B3B), Color(0xFF9A3548), Color(0xFFCE7820))
         else
-            listOf(Color(0xFFFFF1EB), Color(0xFFFFD5C8), Color(0xFFE8C8F5), Color(0xFFFFE8B8))
+            listOf(Color(0xFFFFF1EB), Color(0xFFFFD5C8), Color(0xFFE8C8F5), Color(0xFFFFE6B0))
 
         BgColorPreset.EMERALD_MIST -> if (isDark)
-            listOf(Color(0xFF061E1B), Color(0xFF0B4239), Color(0xFF146B5C), Color(0xFFC99B00))
+            listOf(Color(0xFF041714), Color(0xFF08342D), Color(0xFF126356), Color(0xFFC99B00))
         else
             listOf(Color(0xFFE6FBF5), Color(0xFFC3F0E3), Color(0xFFCFE6FF), Color(0xFFFFF2C2))
 
         BgColorPreset.MIDNIGHT_SAPPHIRE -> if (isDark)
-            listOf(Color(0xFF050B1C), Color(0xFF0F214C), Color(0xFF2A3E99), Color(0xFF6B2FA0))
+            listOf(Color(0xFF040917), Color(0xFF0D1D42), Color(0xFF283B92), Color(0xFF6B2FA0))
         else
             listOf(Color(0xFFE4ECFF), Color(0xFFC9D8FF), Color(0xFFDFCCFF), Color(0xFFBDE3FF))
     }
@@ -156,36 +184,34 @@ private fun bgColorsFor(preset: BgColorPreset, isDark: Boolean, isAmoled: Boolea
 private fun AmbientMeshBackground(palette: List<Color>, isDark: Boolean) {
     Canvas(modifier = Modifier.fillMaxSize()) {
         drawRect(
-            brush = Brush.verticalGradient(
-                colors = listOf(palette[0], palette[1], palette[0])
-            )
+            brush = Brush.verticalGradient(colors = listOf(palette[0], palette[1], palette[0]))
         )
         drawCircle(
             brush = Brush.radialGradient(
-                colors = listOf(palette[2].copy(alpha = if (isDark) 0.55f else 0.72f), Color.Transparent),
-                center = Offset(size.width * 0.15f, size.height * 0.16f),
-                radius = size.width * 0.75f
+                colors = listOf(palette[2].copy(alpha = if (isDark) 0.56f else 0.72f), Color.Transparent),
+                center = Offset(size.width * 0.14f, size.height * 0.14f),
+                radius = size.width * 0.78f
             ),
-            radius = size.width * 0.75f,
-            center = Offset(size.width * 0.15f, size.height * 0.16f)
+            radius = size.width * 0.78f,
+            center = Offset(size.width * 0.14f, size.height * 0.14f)
         )
         drawCircle(
             brush = Brush.radialGradient(
-                colors = listOf(palette[3].copy(alpha = if (isDark) 0.42f else 0.65f), Color.Transparent),
-                center = Offset(size.width * 0.88f, size.height * 0.34f),
-                radius = size.width * 0.65f
+                colors = listOf(palette[3].copy(alpha = if (isDark) 0.44f else 0.64f), Color.Transparent),
+                center = Offset(size.width * 0.90f, size.height * 0.32f),
+                radius = size.width * 0.68f
             ),
-            radius = size.width * 0.65f,
-            center = Offset(size.width * 0.88f, size.height * 0.34f)
+            radius = size.width * 0.68f,
+            center = Offset(size.width * 0.90f, size.height * 0.32f)
         )
         drawCircle(
             brush = Brush.radialGradient(
-                colors = listOf(palette[2].copy(alpha = if (isDark) 0.36f else 0.50f), Color.Transparent),
-                center = Offset(size.width * 0.25f, size.height * 0.82f),
-                radius = size.width * 0.70f
+                colors = listOf(palette[2].copy(alpha = if (isDark) 0.38f else 0.50f), Color.Transparent),
+                center = Offset(size.width * 0.24f, size.height * 0.84f),
+                radius = size.width * 0.72f
             ),
-            radius = size.width * 0.70f,
-            center = Offset(size.width * 0.25f, size.height * 0.82f)
+            radius = size.width * 0.72f,
+            center = Offset(size.width * 0.24f, size.height * 0.84f)
         )
     }
 }
@@ -195,13 +221,13 @@ private fun TextureBackground(preset: BgTexturePreset, palette: List<Color>, isD
     Box(Modifier.fillMaxSize()) {
         AmbientMeshBackground(palette, isDark)
         Canvas(modifier = Modifier.fillMaxSize()) {
-            val strokeColor = if (isDark) Color.White.copy(alpha = 0.08f) else Color(0xFF0D47A1).copy(alpha = 0.07f)
+            val strokeColor = if (isDark) Color.White.copy(alpha = 0.09f) else Color(0xFF0D47A1).copy(alpha = 0.08f)
             when (preset) {
                 BgTexturePreset.SILK_MESH -> {
-                    val step = 42.dp.toPx()
-                    var x = 0f
-                    while (x < size.width) {
-                        drawLine(strokeColor, Offset(x, 0f), Offset(x - size.height * 0.35f, size.height), strokeWidth = 1.2f)
+                    val step = 40.dp.toPx()
+                    var x = -size.height * 0.2f
+                    while (x < size.width + size.height * 0.3f) {
+                        drawLine(strokeColor, Offset(x, 0f), Offset(x - size.height * 0.32f, size.height), strokeWidth = 1.2f)
                         x += step
                     }
                 }
@@ -212,9 +238,9 @@ private fun TextureBackground(preset: BgTexturePreset, palette: List<Color>, isD
                             moveTo(0f, baseY)
                             var x = 0f
                             while (x <= size.width + 20f) {
-                                val y = baseY + sin((x / size.width) * Math.PI * 2.5 + band * 0.9).toFloat() * 36.dp.toPx()
+                                val y = baseY + sin((x / size.width) * Math.PI * 2.5 + band * 0.9).toFloat() * 34.dp.toPx()
                                 lineTo(x, y)
-                                x += 24f
+                                x += 28f
                             }
                         }
                         drawPath(path, color = strokeColor, style = Stroke(width = 2.4f))
@@ -226,7 +252,7 @@ private fun TextureBackground(preset: BgTexturePreset, palette: List<Color>, isD
                     while (y < size.height) {
                         var x = 14f
                         while (x < size.width) {
-                            drawCircle(strokeColor.copy(alpha = strokeColor.alpha * 1.6f), radius = 2.2f, center = Offset(x, y))
+                            drawCircle(strokeColor.copy(alpha = strokeColor.alpha * 1.8f), radius = 2.3f, center = Offset(x, y))
                             x += step
                         }
                         y += step
@@ -251,7 +277,7 @@ private fun TextureBackground(preset: BgTexturePreset, palette: List<Color>, isD
                         val cy = size.height * (0.18f + cos(i * 1.3).toFloat() * 0.25f + 0.3f)
                         drawCircle(
                             brush = Brush.radialGradient(
-                                listOf(palette[3].copy(alpha = 0.22f), Color.Transparent),
+                                listOf(palette[3].copy(alpha = 0.24f), Color.Transparent),
                                 center = Offset(cx, cy),
                                 radius = 160.dp.toPx()
                             ),
@@ -266,7 +292,7 @@ private fun TextureBackground(preset: BgTexturePreset, palette: List<Color>, isD
                         val py = ((i * 41 % 89) / 89f) * size.height
                         val r = if (i % 5 == 0) 4.5f else 2.1f
                         drawCircle(
-                            color = if (isDark) GoldLight.copy(alpha = 0.22f) else palette[2].copy(alpha = 0.24f),
+                            color = if (isDark) GoldLight.copy(alpha = 0.26f) else palette[2].copy(alpha = 0.28f),
                             radius = r,
                             center = Offset(px, py)
                         )
@@ -278,7 +304,8 @@ private fun TextureBackground(preset: BgTexturePreset, palette: List<Color>, isD
 }
 
 /**
- * iOS-inspired frosted Glassmorphism Card with specular gradient rim highlight.
+ * iOS-inspired frosted Glassmorphism Card with specular gradient rim highlight
+ * and tactile spring press scale animation when clickable.
  */
 @Composable
 fun GlassCard(
@@ -291,33 +318,53 @@ fun GlassCard(
     val settings = LocalGlassSettings.current
     val isDark = settings.themeMode != AppThemeMode.LIGHT
     val alpha = (settings.glassOpacityPercent / 100f).coerceIn(0.42f, 0.96f)
-    val baseFill = tintOverride ?: if (isDark) {
-        if (settings.themeMode == AppThemeMode.AMOLED) Color(0xFF101522).copy(alpha = alpha)
-        else Color(0xFF16243F).copy(alpha = alpha)
+    val targetFill = tintOverride ?: if (isDark) {
+        if (settings.themeMode == AppThemeMode.AMOLED) Color(0xFF0C101A).copy(alpha = alpha)
+        else Color(0xFF152440).copy(alpha = alpha)
     } else {
         Color.White.copy(alpha = alpha)
     }
+    val baseFill by animateColorAsState(targetFill, tween(280), label = "glassFill")
+
     val borderBrush = Brush.linearGradient(
         colors = if (isDark) listOf(
-            Color.White.copy(alpha = 0.28f),
+            Color.White.copy(alpha = 0.32f),
             Color.White.copy(alpha = 0.08f),
-            GoldLight.copy(alpha = 0.14f)
+            GoldLight.copy(alpha = 0.16f)
         ) else listOf(
-            Color.White.copy(alpha = 0.92f),
-            Color.White.copy(alpha = 0.42f),
-            RoyalBlue.copy(alpha = 0.14f)
+            Color.White.copy(alpha = 0.96f),
+            Color.White.copy(alpha = 0.44f),
+            RoyalBlue.copy(alpha = 0.16f)
         )
     )
     val shape = RoundedCornerShape(cornerRadius)
+    val interactionSource = remember { MutableInteractionSource() }
+    val pressed by interactionSource.collectIsPressedAsState()
+    val scale by animateFloatAsState(
+        targetValue = if (pressed && onClick != null) 0.975f else 1f,
+        animationSpec = spring(dampingRatio = Spring.DampingRatioMediumBouncy, stiffness = Spring.StiffnessMedium),
+        label = "cardScale"
+    )
+
     Surface(
         modifier = modifier
+            .graphicsLayer {
+                scaleX = scale
+                scaleY = scale
+            }
             .shadow(
                 elevation = if (isDark) 6.dp else 10.dp,
                 shape = shape,
-                ambientColor = if (isDark) Color.Black.copy(alpha = 0.4f) else RoyalBlue.copy(alpha = 0.14f),
-                spotColor = if (isDark) Color.Black.copy(alpha = 0.4f) else RoyalBlue.copy(alpha = 0.14f)
+                ambientColor = if (isDark) Color.Black.copy(alpha = 0.45f) else RoyalBlue.copy(alpha = 0.15f),
+                spotColor = if (isDark) Color.Black.copy(alpha = 0.45f) else RoyalBlue.copy(alpha = 0.15f)
             )
-            .then(if (onClick != null) Modifier.clickable(onClick = onClick) else Modifier),
+            .then(
+                if (onClick != null) Modifier.clickable(
+                    interactionSource = interactionSource,
+                    indication = ripple(),
+                    onClick = onClick
+                ) else Modifier
+            ),
         shape = shape,
         color = baseFill,
         border = BorderStroke(1.1.dp, borderBrush)
@@ -327,8 +374,12 @@ fun GlassCard(
 }
 
 /**
- * Apple / iOS 3D glossy squircle icon badge with diagonal depth gradient,
- * top-left glass specular sheen, inner bevel highlight, and grounded drop shadow.
+ * Hyper-realistic layered 3D glossy squircle icon badge with:
+ * - Physical bottom bevel depth ledge
+ * - Multi-stop metallic-glass gradient
+ * - Curved upper glass lens reflection
+ * - Inner icon drop shadow for true floating 3D pop
+ * - Optional GPU-accelerated live animation (BREATHE / FLOAT / PULSE)
  */
 @Composable
 fun Icon3DBadge(
@@ -340,58 +391,160 @@ fun Icon3DBadge(
     iconSize: Dp = 23.dp,
     cornerRadius: Dp = 14.dp,
     iconTint: Color = Color.White,
+    liveAnimation: Icon3DAnimation = Icon3DAnimation.NONE,
+    animPhaseOffsetMs: Int = 0,
     modifier: Modifier = Modifier
 ) {
     val shape = RoundedCornerShape(cornerRadius)
+    val deepShadowColor = remember(bottomColor) { bottomColor.copy(alpha = 0.65f) }
+    val darkBase = remember(bottomColor) {
+        Color(
+            red = (bottomColor.red * 0.62f).coerceIn(0f, 1f),
+            green = (bottomColor.green * 0.62f).coerceIn(0f, 1f),
+            blue = (bottomColor.blue * 0.62f).coerceIn(0f, 1f),
+            alpha = 1f
+        )
+    }
+
+    val liveScale: Float
+    val liveOffsetY: Float
+    val liveAlphaRing: Float
+
+    if (liveAnimation != Icon3DAnimation.NONE) {
+        val infinite = rememberInfiniteTransition(label = "icon3d")
+        val duration = when (liveAnimation) {
+            Icon3DAnimation.FLOAT -> 2600
+            Icon3DAnimation.PULSE -> 1900
+            else -> 2300
+        }
+        val t by infinite.animateFloat(
+            initialValue = 0f,
+            targetValue = 1f,
+            animationSpec = infiniteRepeatable(
+                animation = tween(duration, easing = FastOutSlowInEasing),
+                repeatMode = RepeatMode.Reverse,
+                initialStartOffset = StartOffset(animPhaseOffsetMs.coerceAtLeast(0))
+            ),
+            label = "t3d"
+        )
+        liveScale = when (liveAnimation) {
+            Icon3DAnimation.BREATHE -> 0.96f + t * 0.08f
+            Icon3DAnimation.PULSE -> 0.97f + t * 0.06f
+            else -> 1f
+        }
+        liveOffsetY = if (liveAnimation == Icon3DAnimation.FLOAT) (-2.6f + t * 5.2f) else 0f
+        liveAlphaRing = if (liveAnimation == Icon3DAnimation.PULSE) (0.35f - t * 0.25f) else 0f
+    } else {
+        liveScale = 1f
+        liveOffsetY = 0f
+        liveAlphaRing = 0f
+    }
+
     Box(
         modifier = modifier
             .size(size)
-            .shadow(
-                elevation = 8.dp,
-                shape = shape,
-                ambientColor = bottomColor.copy(alpha = 0.55f),
-                spotColor = bottomColor.copy(alpha = 0.55f)
-            )
-            .clip(shape)
-            .background(
-                Brush.linearGradient(
-                    colors = listOf(topColor, bottomColor),
-                    start = Offset(0f, 0f),
-                    end = Offset(Float.POSITIVE_INFINITY, Float.POSITIVE_INFINITY)
-                )
-            )
-            .border(
-                width = 1.dp,
-                brush = Brush.verticalGradient(
-                    colors = listOf(Color.White.copy(alpha = 0.65f), Color.Black.copy(alpha = 0.15f))
-                ),
-                shape = shape
-            ),
+            .graphicsLayer {
+                scaleX = liveScale
+                scaleY = liveScale
+                translationY = liveOffsetY
+            },
         contentAlignment = Alignment.Center
     ) {
-        // 3D glossy upper glass highlight sheen
-        Canvas(modifier = Modifier.fillMaxSize()) {
-            drawRoundRect(
-                brush = Brush.verticalGradient(
-                    colors = listOf(Color.White.copy(alpha = 0.42f), Color.Transparent),
-                    startY = 0f,
-                    endY = this.size.height * 0.52f
-                ),
-                cornerRadius = CornerRadius(cornerRadius.toPx(), cornerRadius.toPx())
-            )
-            // subtle bottom rim bounce light
-            drawCircle(
-                color = Color.White.copy(alpha = 0.16f),
-                radius = this.size.width * 0.48f,
-                center = Offset(this.size.width * 0.85f, this.size.height * 0.92f)
+        if (liveAnimation == Icon3DAnimation.PULSE && liveAlphaRing > 0.01f) {
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .graphicsLayer {
+                        val s = 1.0f + (0.35f - liveAlphaRing) * 0.9f
+                        scaleX = s
+                        scaleY = s
+                        alpha = liveAlphaRing
+                    }
+                    .background(topColor, shape)
             )
         }
-        Icon(
-            imageVector = icon,
-            contentDescription = contentDescription,
-            tint = iconTint,
-            modifier = Modifier.size(iconSize)
-        )
+
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .shadow(
+                    elevation = 10.dp,
+                    shape = shape,
+                    ambientColor = deepShadowColor,
+                    spotColor = deepShadowColor
+                )
+                .clip(shape)
+                .background(
+                    Brush.verticalGradient(
+                        colors = listOf(topColor, bottomColor, darkBase)
+                    )
+                )
+                .border(
+                    width = 1.1.dp,
+                    brush = Brush.verticalGradient(
+                        colors = listOf(
+                            Color.White.copy(alpha = 0.78f),
+                            Color.White.copy(alpha = 0.14f),
+                            Color.Black.copy(alpha = 0.28f)
+                        )
+                    ),
+                    shape = shape
+                ),
+            contentAlignment = Alignment.Center
+        ) {
+            Canvas(modifier = Modifier.fillMaxSize()) {
+                val r = cornerRadius.toPx()
+                // Physical lower 3D keycap thickness bevel
+                drawRoundRect(
+                    color = Color.Black.copy(alpha = 0.22f),
+                    topLeft = Offset(0f, this.size.height * 0.86f),
+                    size = Size(this.size.width, this.size.height * 0.16f),
+                    cornerRadius = CornerRadius(r, r)
+                )
+                // Glossy curved upper lens sheen
+                drawRoundRect(
+                    brush = Brush.verticalGradient(
+                        colors = listOf(Color.White.copy(alpha = 0.56f), Color.White.copy(alpha = 0.04f)),
+                        startY = 0f,
+                        endY = this.size.height * 0.50f
+                    ),
+                    topLeft = Offset(this.size.width * 0.08f, this.size.height * 0.06f),
+                    size = Size(this.size.width * 0.84f, this.size.height * 0.44f),
+                    cornerRadius = CornerRadius(r * 0.8f, r * 0.8f)
+                )
+                // Specular top-left glint dot
+                drawCircle(
+                    brush = Brush.radialGradient(
+                        colors = listOf(Color.White.copy(alpha = 0.55f), Color.Transparent),
+                        center = Offset(this.size.width * 0.22f, this.size.height * 0.18f),
+                        radius = this.size.width * 0.28f
+                    ),
+                    radius = this.size.width * 0.28f,
+                    center = Offset(this.size.width * 0.22f, this.size.height * 0.18f)
+                )
+                // Warm bottom-right bounce light
+                drawCircle(
+                    color = Color.White.copy(alpha = 0.18f),
+                    radius = this.size.width * 0.36f,
+                    center = Offset(this.size.width * 0.85f, this.size.height * 0.88f)
+                )
+            }
+            // Subtle extruded shadow behind icon vector
+            Icon(
+                imageVector = icon,
+                contentDescription = null,
+                tint = Color.Black.copy(alpha = 0.28f),
+                modifier = Modifier
+                    .size(iconSize)
+                    .graphicsLayer { translationY = 1.8f }
+            )
+            Icon(
+                imageVector = icon,
+                contentDescription = contentDescription,
+                tint = iconTint,
+                modifier = Modifier.size(iconSize)
+            )
+        }
     }
 }
 
@@ -413,14 +566,16 @@ fun DeveloperInfoCard(
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                 Icon3DBadge(
                     icon = Icons.Filled.Verified,
-                    topColor = Color(0xFF2196F3),
+                    topColor = Color(0xFF38BDF8),
                     bottomColor = DeepNavy,
-                    size = 46.dp,
-                    iconTint = GoldLight
+                    size = 48.dp,
+                    iconTint = GoldLight,
+                    liveAnimation = Icon3DAnimation.BREATHE
                 )
                 Column(modifier = Modifier.weight(1f)) {
                     Text(
                         text = "HK IT LAB",
+                        fontFamily = PlusJakartaFamily,
                         style = MaterialTheme.typography.titleMedium,
                         fontWeight = FontWeight.ExtraBold,
                         color = MaterialTheme.colorScheme.primary
@@ -436,10 +591,10 @@ fun DeveloperInfoCard(
                         .background(GoldAccent, RoundedCornerShape(8.dp))
                         .padding(horizontal = 8.dp, vertical = 3.dp)
                 ) {
-                    Text("v2.0.1", style = MaterialTheme.typography.labelSmall, color = DeepNavy, fontWeight = FontWeight.Bold)
+                    Text("v2.0.1", fontFamily = PlusJakartaFamily, style = MaterialTheme.typography.labelSmall, color = DeepNavy, fontWeight = FontWeight.Bold)
                 }
             }
-            HorizontalDivider(color = MaterialTheme.colorScheme.outline.copy(alpha = 0.35f))
+            HorizontalDivider(color = MaterialTheme.colorScheme.outline.copy(alpha = 0.30f))
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 Icon(Icons.Filled.Person, contentDescription = null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(19.dp))
                 Text(
@@ -476,6 +631,7 @@ fun DeveloperInfoCard(
                         )
                         Text(
                             text = phone,
+                            fontFamily = PlusJakartaFamily,
                             style = MaterialTheme.typography.titleSmall,
                             fontWeight = FontWeight.Bold,
                             color = MaterialTheme.colorScheme.primary

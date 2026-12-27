@@ -389,7 +389,11 @@ fun TransactionEditorScreen(
                                 linkedRecordId = existing?.linkedRecordId
                             )
                             vm.repo.saveTransaction(built, pendingAttachments.toList(), if (isIncome) "receipt" else "receipt")
-                            vm.showToast(if (isBn) "হিসাব সংরক্ষিত হয়েছে" else "Transaction saved")
+                            if (existing != null) {
+                                vm.showToast(if (isBn) "হিসাব সম্পাদিত হয়েছে" else "Transaction updated", com.example.ui.vm.ToastType.EDITED)
+                            } else {
+                                vm.showToast(if (isBn) "হিসাব সংরক্ষিত হয়েছে" else "Transaction saved", com.example.ui.vm.ToastType.SAVED)
+                            }
                             onSaved()
                         }
                     },

@@ -309,15 +309,17 @@ fun SettingsScreen(
                 }
             }
 
-            // 3. Complete Security Lock Modes (OFF, PIN, Biometric, PIN + Biometric)
+            // 3. Complete Security Lock Modes (OFF, PIN, Biometric, Face, PIN+Bio, PIN+Face)
             item {
                 val hasPin = !set.pinHash.isNullOrBlank()
-                SettingsGlassGroup(if (isBn) "নিরাপত্তা ও লক সিস্টেম" else "Security & Lock System") {
+                SettingsGlassGroup(if (isBn) "নিরাপত্তা ও লক সিস্টেম (Face + Bio + PIN)" else "Security & Lock System") {
                     val modes = listOf(
                         Triple(LockMode.OFF, if (isBn) "বন্ধ" else "OFF", Icons.Filled.LockOpen),
                         Triple(LockMode.PIN, "PIN", Icons.Filled.Pin),
-                        Triple(LockMode.BIOMETRIC, if (isBn) "বায়োমেট্রিক" else "Biometric", Icons.Filled.Fingerprint),
-                        Triple(LockMode.PIN_AND_BIOMETRIC, if (isBn) "PIN + বায়ো" else "PIN + Bio", Icons.Filled.Security)
+                        Triple(LockMode.BIOMETRIC, if (isBn) "ফিঙ্গারপ্রিন্ট" else "Fingerprint", Icons.Filled.Fingerprint),
+                        Triple(LockMode.FACE, if (isBn) "ফেস লক" else "Face Lock", Icons.Filled.Face),
+                        Triple(LockMode.PIN_AND_BIOMETRIC, if (isBn) "PIN + বায়ো" else "PIN + Bio", Icons.Filled.Security),
+                        Triple(LockMode.PIN_AND_FACE, if (isBn) "PIN + ফেস" else "PIN + Face", Icons.Filled.AdminPanelSettings)
                     )
                     modes.chunked(2).forEach { pair ->
                         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -337,18 +339,18 @@ fun SettingsScreen(
                                                         showPinDialog = true
                                                     } else vm.setLockMode(LockMode.PIN)
                                                 }
-                                                LockMode.BIOMETRIC -> {
+                                                LockMode.BIOMETRIC, LockMode.FACE -> {
                                                     if (!bioAvail) {
-                                                        vm.showToast(if (isBn) "এই ডিভাইসে বায়োমেট্রিক সক্রিয় নেই" else "Biometrics not enrolled on this device")
-                                                    } else vm.setLockMode(LockMode.BIOMETRIC)
+                                                        vm.showToast(if (isBn) "এই ডিভাইসে বায়োমেট্রিক/ফেস সক্রিয় নেই" else "Biometric/Face not enrolled on this device")
+                                                    } else vm.setLockMode(mode)
                                                 }
-                                                LockMode.PIN_AND_BIOMETRIC -> {
+                                                LockMode.PIN_AND_BIOMETRIC, LockMode.PIN_AND_FACE -> {
                                                     if (!bioAvail) {
-                                                        vm.showToast(if (isBn) "এই ডিভাইসে বায়োমেট্রিক সক্রিয় নেই" else "Biometrics not enrolled on this device")
+                                                        vm.showToast(if (isBn) "এই ডিভাইসে বায়োমেট্রিক/ফেস সক্রিয় নেই" else "Biometric/Face not enrolled on this device")
                                                     } else if (!hasPin) {
-                                                        pendingLockModeAfterPin = LockMode.PIN_AND_BIOMETRIC
+                                                        pendingLockModeAfterPin = mode
                                                         showPinDialog = true
-                                                    } else vm.setLockMode(LockMode.PIN_AND_BIOMETRIC)
+                                                    } else vm.setLockMode(mode)
                                                 }
                                             }
                                         }
@@ -370,6 +372,7 @@ fun SettingsScreen(
                                             label,
                                             style = MaterialTheme.typography.labelLarge,
                                             fontWeight = FontWeight.Bold,
+                                            maxLines = 1,
                                             color = if (selected) Color.White else MaterialTheme.colorScheme.onSurface
                                         )
                                     }
@@ -379,6 +382,38 @@ fun SettingsScreen(
                     }
 
                     HorizontalDivider(color = MaterialTheme.colorScheme.outline.copy(alpha = 0.25f))
+                    SettingsToggleRow(
+                        if (isBn) "ভুল হলে অটো সুইচ (PIN ↔ বায়ো/ফেস)" else "Auto-switch PIN ↔ Biometric/Face",
+                        set.autoFallbackEnabled
+                    ) { vm.setAutoFallbackEnabled(it) }
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            if (isBn) "সর্বোচ্চ চেষ্টা (Auto Switch)" else "Max tries before auto-switch",
+                            style = MaterialTheme.typography.bodySmall,
+                            modifier = Modifier.weight(1f)
+                        )
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            listOf(4, 5).forEach { tries ->
+                                FilterChip(
+                                    selected = set.maxLockAttempts == tries,
+                                    onClick = { vm.setMaxLockAttempts(tries) },
+                                    label = { Text(if (isBn) "${com.example.core.Money.toBengaliDigits(tries.toString())} বার" else "$tries tries") },
+                                    modifier = Modifier.testTag("lock_max_tries_$tries")
+                                )
+                            }
+                        }
+                    }
+
+                    SettingsToggleRow(
+                        if (isBn) "ড্যাশবোর্ডে ব্যালেন্স লুকান (Privacy)" else "Hide balances by default (Privacy)",
+                        set.hideBalances
+                    ) { vm.toggleHideBalances() }
+
                     SettingsClickRow3D(
                         icon = Icons.Filled.Password,
                         topColor = RoyalBlueBright,
@@ -514,11 +549,13 @@ fun SettingsScreen(
                     if (newPin.length == 4) {
                         val nextMode = pendingLockModeAfterPin ?: when (set.lockMode) {
                             LockMode.BIOMETRIC -> LockMode.PIN_AND_BIOMETRIC
+                            LockMode.FACE -> LockMode.PIN_AND_FACE
                             LockMode.OFF -> LockMode.PIN
                             else -> set.lockMode
                         }
-                        val keepBio = nextMode == LockMode.PIN_AND_BIOMETRIC
-                        vm.setPin(newPin, keepBiometric = keepBio)
+                        val keepBio = nextMode.usesBiometric()
+                        val preferFace = nextMode.usesFace()
+                        vm.setPin(newPin, keepBiometric = keepBio, preferFace = preferFace)
                         vm.setLockMode(nextMode)
                         vm.showToast(if (isBn) "পিন সক্রিয় হয়েছে" else "PIN enabled")
                         pendingLockModeAfterPin = null
@@ -530,9 +567,14 @@ fun SettingsScreen(
                 Row {
                     if (!set.pinHash.isNullOrBlank()) {
                         TextButton(onClick = {
-                            val keepBio = set.lockMode == LockMode.PIN_AND_BIOMETRIC
-                            vm.setPin(null, keepBiometric = keepBio)
-                            vm.setLockMode(if (keepBio) LockMode.BIOMETRIC else LockMode.OFF)
+                            val keepBio = set.lockMode.usesBiometric()
+                            val preferFace = set.lockMode.usesFace()
+                            vm.setPin(null, keepBiometric = keepBio, preferFace = preferFace)
+                            vm.setLockMode(when {
+                                keepBio && preferFace -> LockMode.FACE
+                                keepBio -> LockMode.BIOMETRIC
+                                else -> LockMode.OFF
+                            })
                             vm.showToast(if (isBn) "পিন বন্ধ হয়েছে" else "PIN disabled")
                             pendingLockModeAfterPin = null
                             showPinDialog = false
