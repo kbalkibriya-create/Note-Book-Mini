@@ -236,10 +236,12 @@ fun TransactionEditorScreen(
                             verticalAlignment = Alignment.CenterVertically
                         ) {
                             Text(s.category, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
-                            TextButton(onClick = { showNewCatDialog = true }) {
-                                Icon(Icons.Filled.Add, null, modifier = Modifier.size(16.dp))
-                                Spacer(Modifier.width(4.dp))
-                                Text(if (isBn) "নতুন খাত" else "New")
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                TextButton(onClick = { showNewCatDialog = true }) {
+                                    Icon(Icons.Filled.Add, null, modifier = Modifier.size(16.dp))
+                                    Spacer(Modifier.width(4.dp))
+                                    Text(if (isBn) "নতুন/ব্যবস্থাপনা" else "Manage")
+                                }
                             }
                         }
                         val cats = if (isIncome) {
@@ -417,27 +419,88 @@ fun TransactionEditorScreen(
     }
     if (showNewCatDialog) {
         var catName by remember { mutableStateOf("") }
+        var editingCatId by remember { mutableStateOf<Long?>(null) }
+        val customInc = state.incomeCategories.filter { it.isCustom }
+        val customExp = state.expenseCategories.filter { it.isCustom }
         AlertDialog(
             onDismissRequest = { showNewCatDialog = false },
-            title = { Text(if (isBn) "নতুন খাত যোগ করুন" else "Add Custom Category") },
+            title = { Text(if (isBn) "কাস্টম খাত ব্যবস্থাপনা" else "Manage Custom Categories") },
             text = {
-                OutlinedTextField(value = catName, onValueChange = { catName = it }, label = { Text(s.title) }, singleLine = true)
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedTextField(
+                        value = catName,
+                        onValueChange = { catName = it },
+                        label = {
+                            Text(
+                                if (editingCatId != null) (if (isBn) "নতুন নাম লিখুন" else "Rename category")
+                                else (if (isBn) "নতুন খাতের নাম" else "New category name")
+                            )
+                        },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth().testTag("custom_cat_name_input")
+                    )
+                    val listItems = if (isIncome) customInc.map { it.id to it.nameBn } else customExp.map { it.id to it.nameBn }
+                    if (listItems.isNotEmpty()) {
+                        HorizontalDivider()
+                        listItems.forEach { (cid, cname) ->
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween
+                            ) {
+                                Text(cname, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.weight(1f))
+                                IconButton(onClick = { editingCatId = cid; catName = cname }) {
+                                    Icon(Icons.Filled.Edit, contentDescription = s.edit, modifier = Modifier.size(18.dp))
+                                }
+                                IconButton(onClick = {
+                                    scope.launch {
+                                        if (isIncome) {
+                                            customInc.firstOrNull { it.id == cid }?.let { vm.repo.deleteIncomeCategory(it) }
+                                        } else {
+                                            customExp.firstOrNull { it.id == cid }?.let { vm.repo.deleteExpenseCategory(it) }
+                                        }
+                                        if (selectedCatId == cid) { selectedCatId = null; selectedCatName = "" }
+                                        if (editingCatId == cid) { editingCatId = null; catName = "" }
+                                    }
+                                }) {
+                                    Icon(Icons.Filled.Delete, contentDescription = s.delete, tint = fc.expense, modifier = Modifier.size(18.dp))
+                                }
+                            }
+                        }
+                    }
+                }
             },
             confirmButton = {
                 Button(onClick = {
                     val trimmed = catName.trim()
                     if (trimmed.isNotEmpty()) {
                         scope.launch {
-                            val newId = if (isIncome) vm.repo.addIncomeCategory(trimmed, trimmed)
-                            else vm.repo.addExpenseCategory(trimmed, trimmed)
-                            selectedCatId = newId
-                            selectedCatName = trimmed
+                            val eid = editingCatId
+                            if (eid != null) {
+                                if (isIncome) {
+                                    customInc.firstOrNull { it.id == eid }?.let {
+                                        vm.repo.updateIncomeCategory(it.copy(nameEn = trimmed, nameBn = trimmed))
+                                    }
+                                } else {
+                                    customExp.firstOrNull { it.id == eid }?.let {
+                                        vm.repo.updateExpenseCategory(it.copy(nameEn = trimmed, nameBn = trimmed))
+                                    }
+                                }
+                                if (selectedCatId == eid) selectedCatName = trimmed
+                                editingCatId = null
+                                catName = ""
+                            } else {
+                                val newId = if (isIncome) vm.repo.addIncomeCategory(trimmed, trimmed)
+                                else vm.repo.addExpenseCategory(trimmed, trimmed)
+                                selectedCatId = newId
+                                selectedCatName = trimmed
+                                showNewCatDialog = false
+                            }
                         }
                     }
-                    showNewCatDialog = false
                 }) { Text(s.save) }
             },
-            dismissButton = { TextButton(onClick = { showNewCatDialog = false }) { Text(s.cancel) } }
+            dismissButton = { TextButton(onClick = { showNewCatDialog = false }) { Text(s.close) } }
         )
     }
     previewImagePath?.let { path ->

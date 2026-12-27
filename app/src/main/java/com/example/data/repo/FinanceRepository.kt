@@ -537,6 +537,13 @@ class FinanceRepository(
         db.reminderDao().delete(id)
     }
 
+    // --- APP SETTINGS (Room mirror for offline portability) ---
+    suspend fun upsertAppSetting(key: String, value: String) =
+        db.backupAndSettingsDao().upsertSetting(AppSettingEntity(key = key, value = value, updatedAtMs = System.currentTimeMillis()))
+
+    suspend fun getAllAppSettingsOnce(): List<AppSettingEntity> =
+        db.backupAndSettingsDao().getAllSettingsOnce()
+
     // --- RESET ALL ---
     suspend fun resetAllData() = db.withTransaction {
         db.reminderDao().getAllOnce().forEach { ReminderScheduler.cancel(context, it.id) }

@@ -319,15 +319,41 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    // Settings quick wrappers
-    fun setLanguage(lang: String) = viewModelScope.launch { settingsRepo.setLanguage(lang) }
-    fun setThemeMode(mode: AppThemeMode) = viewModelScope.launch { settingsRepo.setThemeMode(mode) }
-    fun setAccent(accent: AppAccent) = viewModelScope.launch { settingsRepo.setAccent(accent) }
-    fun setBaseCurrency(code: String) = viewModelScope.launch { settingsRepo.setBaseCurrency(code) }
-    fun setDefaultCountry(cc: String, cur: String?) = viewModelScope.launch { settingsRepo.setDefaultCountry(cc, cur) }
-    fun setFontScale(percent: Int) = viewModelScope.launch { settingsRepo.setFontScalePercent(percent) }
-    fun setDateFormat(fmt: String) = viewModelScope.launch { settingsRepo.setDateFormat(fmt) }
-    fun setUseBengaliDigits(use: Boolean) = viewModelScope.launch { settingsRepo.setUseBengaliDigits(use) }
+    // Settings quick wrappers (mirrored to Room app_settings for offline accounting portability)
+    fun setLanguage(lang: String) = viewModelScope.launch {
+        settingsRepo.setLanguage(lang)
+        repo.upsertAppSetting("language", lang)
+        repo.upsertAppSetting("bengali_digits", (lang == "bn").toString())
+    }
+    fun setThemeMode(mode: AppThemeMode) = viewModelScope.launch {
+        settingsRepo.setThemeMode(mode)
+        repo.upsertAppSetting("theme_mode", mode.name)
+    }
+    fun setAccent(accent: AppAccent) = viewModelScope.launch {
+        settingsRepo.setAccent(accent)
+        repo.upsertAppSetting("accent", accent.name)
+    }
+    fun setBaseCurrency(code: String) = viewModelScope.launch {
+        settingsRepo.setBaseCurrency(code)
+        repo.upsertAppSetting("base_currency", code)
+    }
+    fun setDefaultCountry(cc: String, cur: String?) = viewModelScope.launch {
+        settingsRepo.setDefaultCountry(cc, cur)
+        repo.upsertAppSetting("default_country", cc)
+        if (cur != null) repo.upsertAppSetting("base_currency", cur)
+    }
+    fun setFontScale(percent: Int) = viewModelScope.launch {
+        settingsRepo.setFontScalePercent(percent)
+        repo.upsertAppSetting("font_scale_percent", percent.toString())
+    }
+    fun setDateFormat(fmt: String) = viewModelScope.launch {
+        settingsRepo.setDateFormat(fmt)
+        repo.upsertAppSetting("date_format", fmt)
+    }
+    fun setUseBengaliDigits(use: Boolean) = viewModelScope.launch {
+        settingsRepo.setUseBengaliDigits(use)
+        repo.upsertAppSetting("bengali_digits", use.toString())
+    }
     fun setPin(pin: String?) = viewModelScope.launch {
         if (pin.isNullOrBlank()) settingsRepo.setPin(null, null)
         else {

@@ -135,18 +135,75 @@ fun MonthlyReportScreen(
                 }
             }
 
-            // Category Chart
+            // Category Chart & Detailed Breakdown
             item {
+                var showExpenseCats by remember { mutableStateOf(true) }
+                val activeList = if (showExpenseCats) summary.expenseByCategory else summary.incomeByCategory
+                val activeTotal = if (showExpenseCats) summary.expenseMinor else summary.incomeMinor
                 Card(shape = RoundedCornerShape(18.dp), colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)) {
-                    Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Text(s.categoryBreakdown, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                    Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                if (showExpenseCats) s.categoryBreakdown else (if (isBn) "খাতভিত্তিক আয়" else "Category-wise Income"),
+                                style = MaterialTheme.typography.titleMedium,
+                                fontWeight = FontWeight.Bold
+                            )
+                        }
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            FilterChip(
+                                selected = showExpenseCats,
+                                onClick = { showExpenseCats = true },
+                                label = { Text(if (isBn) "ব্যয়" else "Expense") }
+                            )
+                            FilterChip(
+                                selected = !showExpenseCats,
+                                onClick = { showExpenseCats = false },
+                                label = { Text(if (isBn) "আয়" else "Income") }
+                            )
+                        }
                         CategoryPieChart(
-                            items = summary.expenseByCategory,
+                            items = activeList,
                             currencySymbol = baseCur.symbol,
                             decimals = baseCur.decimalDigits,
                             useBengaliDigits = bnDigits,
-                            centerLabel = if (isBn) "ব্যয়" else "Expense"
+                            centerLabel = if (showExpenseCats) (if (isBn) "ব্যয়" else "Expense") else (if (isBn) "আয়" else "Income")
                         )
+                        if (activeList.isNotEmpty() && activeTotal > 0L) {
+                            HorizontalDivider()
+                            activeList.forEach { cat ->
+                                val ratio = (cat.amountMinor.toDouble() / activeTotal.toDouble()).toFloat().coerceIn(0f, 1f)
+                                val pctInt = (ratio * 100).toInt()
+                                val pctLabel = if (bnDigits) "${Money.toBengaliDigits(pctInt.toString())}%" else "$pctInt%"
+                                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.SpaceBetween
+                                    ) {
+                                        Text(
+                                            "${cat.categoryName} (${if (bnDigits) Money.toBengaliDigits(cat.count.toString()) else cat.count})",
+                                            style = MaterialTheme.typography.bodyMedium,
+                                            fontWeight = FontWeight.SemiBold
+                                        )
+                                        Text(
+                                            "${fmt(cat.amountMinor)} • $pctLabel",
+                                            style = MaterialTheme.typography.bodySmall,
+                                            fontWeight = FontWeight.Bold,
+                                            color = if (showExpenseCats) fc.expense else fc.income
+                                        )
+                                    }
+                                    LinearProgressIndicator(
+                                        progress = { ratio },
+                                        modifier = Modifier.fillMaxWidth().height(6.dp),
+                                        color = androidx.compose.ui.graphics.Color(cat.colorHex),
+                                        trackColor = MaterialTheme.colorScheme.surfaceVariant
+                                    )
+                                }
+                            }
+                        }
                     }
                 }
             }
