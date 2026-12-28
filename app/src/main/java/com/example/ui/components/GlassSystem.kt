@@ -6,9 +6,11 @@ import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.*
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.*
@@ -307,12 +309,14 @@ private fun TextureBackground(preset: BgTexturePreset, palette: List<Color>, isD
  * iOS-inspired frosted Glassmorphism Card with specular gradient rim highlight
  * and tactile spring press scale animation when clickable.
  */
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 fun GlassCard(
     modifier: Modifier = Modifier,
     cornerRadius: Dp = 22.dp,
     tintOverride: Color? = null,
     onClick: (() -> Unit)? = null,
+    onLongClick: (() -> Unit)? = null,
     content: @Composable ColumnScope.() -> Unit
 ) {
     val settings = LocalGlassSettings.current
@@ -341,7 +345,7 @@ fun GlassCard(
     val interactionSource = remember { MutableInteractionSource() }
     val pressed by interactionSource.collectIsPressedAsState()
     val scale by animateFloatAsState(
-        targetValue = if (pressed && onClick != null) 0.975f else 1f,
+        targetValue = if (pressed && (onClick != null || onLongClick != null)) 0.972f else 1f,
         animationSpec = spring(dampingRatio = Spring.DampingRatioMediumBouncy, stiffness = Spring.StiffnessMedium),
         label = "cardScale"
     )
@@ -359,11 +363,20 @@ fun GlassCard(
                 spotColor = if (isDark) Color.Black.copy(alpha = 0.45f) else RoyalBlue.copy(alpha = 0.15f)
             )
             .then(
-                if (onClick != null) Modifier.clickable(
-                    interactionSource = interactionSource,
-                    indication = ripple(),
-                    onClick = onClick
-                ) else Modifier
+                when {
+                    onLongClick != null -> Modifier.combinedClickable(
+                        interactionSource = interactionSource,
+                        indication = ripple(),
+                        onClick = onClick ?: {},
+                        onLongClick = onLongClick
+                    )
+                    onClick != null -> Modifier.clickable(
+                        interactionSource = interactionSource,
+                        indication = ripple(),
+                        onClick = onClick
+                    )
+                    else -> Modifier
+                }
             ),
         shape = shape,
         color = baseFill,

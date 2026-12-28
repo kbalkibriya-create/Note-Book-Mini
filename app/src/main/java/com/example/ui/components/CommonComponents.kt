@@ -154,7 +154,8 @@ fun TransactionRowCard(
     useBengaliDigits: Boolean,
     isBengali: Boolean,
     onClick: () -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    onLongClick: (() -> Unit)? = null
 ) {
     val fc = LocalFinanceColors.current
     val (accentColor, bgColor, icon, prefix) = when (tx.type) {
@@ -176,7 +177,8 @@ fun TransactionRowCard(
             .fillMaxWidth()
             .testTag("tx_row_${tx.id}"),
         cornerRadius = 18.dp,
-        onClick = onClick
+        onClick = onClick,
+        onLongClick = onLongClick
     ) {
         Row(
             modifier = Modifier
@@ -243,35 +245,7 @@ private data class Quad<A, B, C, D>(val first: A, val second: B, val third: C, v
 
 @Composable
 fun CategoryIcon(iconKey: String, tint: Color, size: Dp = 20.dp) {
-    val icon = when (iconKey) {
-        "work" -> Icons.Filled.Work
-        "store" -> Icons.Filled.Storefront
-        "laptop" -> Icons.Filled.Laptop
-        "add_card" -> Icons.Filled.AddCard
-        "home" -> Icons.Filled.Home
-        "gift" -> Icons.Filled.CardGiftcard
-        "trending_up" -> Icons.Filled.TrendingUp
-        "shopping_cart" -> Icons.Filled.ShoppingCart
-        "rice" -> Icons.Filled.Grain
-        "eco" -> Icons.Filled.Eco
-        "water" -> Icons.Filled.SetMeal
-        "restaurant" -> Icons.Filled.Restaurant
-        "oil" -> Icons.Filled.Opacity
-        "bolt" -> Icons.Filled.Bolt
-        "flame" -> Icons.Filled.LocalFireDepartment
-        "water_drop" -> Icons.Filled.WaterDrop
-        "wifi" -> Icons.Filled.Wifi
-        "phone" -> Icons.Filled.Smartphone
-        "bus" -> Icons.Filled.DirectionsBus
-        "medical" -> Icons.Filled.LocalHospital
-        "school" -> Icons.Filled.School
-        "shirt" -> Icons.Filled.Checkroom
-        "movie" -> Icons.Filled.Movie
-        "bag" -> Icons.Filled.ShoppingBag
-        "flight" -> Icons.Filled.Flight
-        else -> Icons.Filled.Category
-    }
-    Icon(icon, contentDescription = null, tint = tint, modifier = Modifier.size(size))
+    Icon(CategoryIconCatalog.iconFor(iconKey), contentDescription = null, tint = tint, modifier = Modifier.size(size))
 }
 
 @Composable

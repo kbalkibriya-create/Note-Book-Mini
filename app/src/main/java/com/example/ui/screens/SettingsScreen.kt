@@ -44,6 +44,7 @@ import com.example.ui.navigation.Routes
 import com.example.ui.theme.*
 import com.example.ui.vm.AppUiState
 import com.example.ui.vm.AppViewModel
+import com.example.ui.vm.ToastType
 import kotlinx.coroutines.launch
 import java.io.File
 
@@ -79,6 +80,86 @@ fun SettingsScreen(
                 }
             }
         }
+    }
+
+    val exportJsonLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.CreateDocument("application/json")
+    ) { uri ->
+        if (uri != null) {
+            vm.exportJsonBackup(uri) { res ->
+                if (res.success) {
+                    vm.showToast(
+                        if (isBn) "JSON এক্সপোর্ট সফল (${res.transactionsCount} লেনদেন, ${res.notesCount} নোট)"
+                        else "JSON exported (${res.transactionsCount} tx, ${res.notesCount} notes)",
+                        ToastType.SAVED
+                    )
+                } else {
+                    vm.showToast(res.error ?: if (isBn) "JSON এক্সপোর্ট ব্যর্থ" else "JSON export failed", ToastType.WARNING)
+                }
+            }
+        }
+    }
+
+    val importJsonLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocument()
+    ) { uri ->
+        if (uri != null) {
+            vm.importJsonBackup(uri) { res ->
+                if (res.success) {
+                    vm.showToast(
+                        if (isBn) "JSON ইমপোর্ট সফল (${res.transactionsCount} লেনদেন, ${res.notesCount} নোট)"
+                        else "JSON imported (${res.transactionsCount} tx, ${res.notesCount} notes)",
+                        ToastType.SAVED
+                    )
+                } else {
+                    vm.showToast(res.error ?: if (isBn) "JSON ইমপোর্ট ব্যর্থ" else "JSON import failed", ToastType.WARNING)
+                }
+            }
+        }
+    }
+
+    val exportCsvLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.CreateDocument("text/csv")
+    ) { uri ->
+        if (uri != null) {
+            vm.exportCsvBackup(uri) { res ->
+                if (res.success) {
+                    vm.showToast(
+                        if (isBn) "CSV এক্সপোর্ট সফল (${res.transactionsCount} লেনদেন, ${res.notesCount} নোট)"
+                        else "CSV exported (${res.transactionsCount} tx, ${res.notesCount} notes)",
+                        ToastType.SAVED
+                    )
+                } else {
+                    vm.showToast(res.error ?: if (isBn) "CSV এক্সপোর্ট ব্যর্থ" else "CSV export failed", ToastType.WARNING)
+                }
+            }
+        }
+    }
+
+    val importCsvLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocument()
+    ) { uri ->
+        if (uri != null) {
+            vm.importCsvBackup(uri) { res ->
+                if (res.success) {
+                    vm.showToast(
+                        if (isBn) "CSV ইমপোর্ট সফল (${res.transactionsCount} লেনদেন, ${res.notesCount} নোট)"
+                        else "CSV imported (${res.transactionsCount} tx, ${res.notesCount} notes)",
+                        ToastType.SAVED
+                    )
+                } else {
+                    vm.showToast(res.error ?: if (isBn) "CSV ইমপোর্ট ব্যর্থ" else "CSV import failed", ToastType.WARNING)
+                }
+            }
+        }
+    }
+
+    val (curY, curM) = remember { DateUtil.currentYearMonth() }
+    val monthKey = remember { DateUtil.yearMonthKey(curY, curM) }
+    val monthSummary = remember(state.transactions, state.settings.baseCurrency) { vm.monthlySummary(curY, curM) }
+    val monthOverallBudget = remember(state.budgets, monthKey) {
+        state.budgets.firstOrNull { it.yearMonth == monthKey && it.scopeKey == "OVERALL" }
+            ?: state.budgets.firstOrNull { it.yearMonth == monthKey }
     }
 
     val attachKb = remember(state.txAttachments, state.noteAttachments) { vm.storage.totalAttachmentBytes() / 1024L }
@@ -418,19 +499,131 @@ fun SettingsScreen(
                         icon = Icons.Filled.Password,
                         topColor = RoyalBlueBright,
                         bottomColor = RoyalBlue,
-                        title = if (isBn) "৪-সংখ্যার PIN পরিবর্তন / সেট করুন" else "Set / Change 4-Digit PIN",
+                        title = if (hasPin) (if (isBn) "PIN পরিবর্তন করুন" else "Change 4-Digit PIN") else (if (isBn) "৪-সংখ্যার PIN যোগ করুন" else "Add 4-Digit PIN"),
                         subtitle = if (hasPin) (if (isBn) "PIN সেট করা আছে" else "PIN is configured") else (if (isBn) "কোনো PIN সেট করা নেই" else "No PIN set yet")
                     ) {
                         pendingLockModeAfterPin = null
                         showPinDialog = true
+                    }
+                    // Explicit Add / Remove Buttons for PIN, Face & Biometric
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        if (hasPin) {
+                            OutlinedButton(
+                                onClick = { vm.removePin() },
+                                modifier = Modifier.weight(1f).heightIn(min = 48.dp).testTag("btn_remove_pin"),
+                                shape = RoundedCornerShape(14.dp),
+                                colors = ButtonDefaults.outlinedButtonColors(contentColor = fc.expense)
+                            ) {
+                                Icon(Icons.Filled.DeleteOutline, contentDescription = null, modifier = Modifier.size(16.dp))
+                                Spacer(Modifier.width(4.dp))
+                                Text(if (isBn) "PIN রিমুভ" else "Remove PIN", maxLines = 1)
+                            }
+                        } else {
+                            Button(
+                                onClick = { pendingLockModeAfterPin = LockMode.PIN; showPinDialog = true },
+                                modifier = Modifier.weight(1f).heightIn(min = 48.dp).testTag("btn_add_pin"),
+                                shape = RoundedCornerShape(14.dp)
+                            ) {
+                                Icon(Icons.Filled.Add, contentDescription = null, modifier = Modifier.size(16.dp))
+                                Spacer(Modifier.width(4.dp))
+                                Text(if (isBn) "PIN যোগ করুন" else "Add PIN", maxLines = 1)
+                            }
+                        }
+                        if (set.lockMode.usesBiometric()) {
+                            OutlinedButton(
+                                onClick = { vm.removeBiometricAndFace() },
+                                modifier = Modifier.weight(1f).heightIn(min = 48.dp).testTag("btn_remove_bio_face"),
+                                shape = RoundedCornerShape(14.dp),
+                                colors = ButtonDefaults.outlinedButtonColors(contentColor = fc.expense)
+                            ) {
+                                Icon(Icons.Filled.DeleteOutline, contentDescription = null, modifier = Modifier.size(16.dp))
+                                Spacer(Modifier.width(4.dp))
+                                Text(if (isBn) "Bio/Face বন্ধ" else "Remove Bio", maxLines = 1)
+                            }
+                        }
                     }
                     SettingsClickRow3D(
                         icon = Icons.Filled.NotificationsActive,
                         topColor = GoldLight,
                         bottomColor = GoldDeep,
                         title = s.remindersTitle,
-                        subtitle = if (set.remindersEnabled) "ON" else "OFF"
+                        subtitle = if (set.remindersEnabled) (if (isBn) "সক্রিয় (অফলাইন পুশ)" else "ON (Offline Push)") else "OFF"
                     ) { onNavigate(Routes.REMINDERS) }
+                }
+            }
+
+            // 3b. Monthly Budget Limit & Warning Notifications Quick Card
+            item {
+                val b = monthOverallBudget
+                val pct = if (b != null && b.limitMinor > 0L) {
+                    val spent = when {
+                        b.scopeKey == "OVERALL" -> monthSummary.expenseMinor
+                        b.scopeKey == "RENT" -> monthSummary.rentPaidMinor
+                        b.scopeKey == "BILLS" -> monthSummary.billsPaidMinor
+                        b.scopeKey == "GROCERY" -> monthSummary.marketExpenseMinor
+                        b.categoryId != null -> {
+                            val cat = state.expenseCategories.firstOrNull { it.id == b.categoryId }
+                            if (cat != null) {
+                                monthSummary.expenseByCategory.firstOrNull {
+                                    it.categoryName.equals(cat.nameEn, ignoreCase = true) ||
+                                        it.categoryName.equals(cat.nameBn, ignoreCase = true)
+                                }?.amountMinor ?: 0L
+                            } else monthSummary.expenseByCategory.firstOrNull {
+                                it.categoryName.equals(b.displayName, ignoreCase = true)
+                            }?.amountMinor ?: 0L
+                        }
+                        else -> monthSummary.expenseMinor
+                    }
+                    ((spent * 100L) / b.limitMinor).toInt().coerceAtLeast(0)
+                } else 0
+                val isOver = b != null && pct >= 100
+                val isWarn = b != null && pct >= b.warningPercent
+
+                SettingsGlassGroup(if (isBn) "মাসিক বাজেট সীমা ও সতর্কতা" else "Monthly Budget Limit & Alerts") {
+                    SettingsClickRow3D(
+                        icon = if (isOver || isWarn) Icons.Filled.Warning else Icons.Filled.TrackChanges,
+                        topColor = when {
+                            isOver -> Color(0xFFFB7185)
+                            isWarn -> Color(0xFFFBBF24)
+                            else -> Color(0xFF34D399)
+                        },
+                        bottomColor = when {
+                            isOver -> Color(0xFFBE123C)
+                            isWarn -> Color(0xFFD97706)
+                            else -> Color(0xFF047857)
+                        },
+                        title = if (isBn) "মাসিক বাজেট ও সতর্কতা সেটিংস" else "Manage Monthly Budgets",
+                        subtitle = if (b != null) {
+                            "${b.displayName}: $pct% (${if (isBn) "সতর্কতা" else "Alert"} ${b.warningPercent}%)"
+                        } else {
+                            if (isBn) "এখনও কোনো বাজেট সীমা সেট করা হয়নি" else "Tap to set monthly spending limit & alerts"
+                        }
+                    ) { onNavigate(Routes.BUDGETS) }
+
+                    if (b != null) {
+                        val barColor = when {
+                            isOver -> fc.expense
+                            isWarn -> fc.warning
+                            else -> fc.income
+                        }
+                        LinearProgressIndicator(
+                            progress = { (pct / 100f).coerceIn(0f, 1f) },
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(8.dp)
+                                .clip(RoundedCornerShape(6.dp)),
+                            color = barColor,
+                            trackColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f)
+                        )
+                    }
+                    HorizontalDivider(color = MaterialTheme.colorScheme.outline.copy(alpha = 0.25f))
+                    SettingsClickRow3D(
+                        icon = Icons.Filled.Category,
+                        topColor = Color(0xFFFB923C),
+                        bottomColor = Color(0xFFC2410C),
+                        title = if (isBn) "খরচের খাত ও ৪২+ আইকন ম্যানেজার" else "Expense Categories & Icons",
+                        subtitle = if (isBn) "যোগ, এডিট, ডিলিট (${state.expenseCategories.size} টি খাত)" else "Add, edit, delete (${state.expenseCategories.size} items)"
+                    ) { onNavigate(Routes.CATEGORIES) }
                 }
             }
 
@@ -457,11 +650,67 @@ fun SettingsScreen(
                         title = s.backupTitle,
                         subtitle = if (isBn) "ZIP ব্যাকআপ ও রিস্টোর" else "SAF ZIP backup & restore"
                     ) { onNavigate(Routes.BACKUP) }
+
+                    HorizontalDivider(color = MaterialTheme.colorScheme.outline.copy(alpha = 0.25f))
+                    Text(
+                        if (isBn) "JSON ব্যাকআপ (লেনদেন, নোট ও বাজেট)" else "JSON Backup (Records, Notes & Budgets)",
+                        style = MaterialTheme.typography.labelLarge,
+                        fontWeight = FontWeight.SemiBold
+                    )
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Button(
+                            onClick = { exportJsonLauncher.launch("NoteBookMini_Backup_${DateUtil.dateKey(System.currentTimeMillis())}.json") },
+                            modifier = Modifier.weight(1f).heightIn(min = 48.dp).testTag("btn_export_json"),
+                            shape = RoundedCornerShape(14.dp)
+                        ) {
+                            Icon(Icons.Filled.Upload, contentDescription = if (isBn) "JSON এক্সপোর্ট" else "Export JSON", modifier = Modifier.size(18.dp))
+                            Spacer(Modifier.width(6.dp))
+                            Text(if (isBn) "Export JSON" else "Export JSON", maxLines = 1)
+                        }
+                        OutlinedButton(
+                            onClick = { importJsonLauncher.launch(arrayOf("application/json", "*/*")) },
+                            modifier = Modifier.weight(1f).heightIn(min = 48.dp).testTag("btn_import_json"),
+                            shape = RoundedCornerShape(14.dp)
+                        ) {
+                            Icon(Icons.Filled.Download, contentDescription = if (isBn) "JSON ইমপোর্ট" else "Import JSON", modifier = Modifier.size(18.dp))
+                            Spacer(Modifier.width(6.dp))
+                            Text(if (isBn) "Import JSON" else "Import JSON", maxLines = 1)
+                        }
+                    }
+
+                    Text(
+                        if (isBn) "CSV ব্যাকআপ (লেনদেন, নোট ও বাজেট)" else "CSV Backup (Records, Notes & Budgets)",
+                        style = MaterialTheme.typography.labelLarge,
+                        fontWeight = FontWeight.SemiBold
+                    )
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Button(
+                            onClick = { exportCsvLauncher.launch("NoteBookMini_Backup_${DateUtil.dateKey(System.currentTimeMillis())}.csv") },
+                            modifier = Modifier.weight(1f).heightIn(min = 48.dp).testTag("btn_export_csv"),
+                            shape = RoundedCornerShape(14.dp),
+                            colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF0F766E))
+                        ) {
+                            Icon(Icons.Filled.TableView, contentDescription = if (isBn) "CSV এক্সপোর্ট" else "Export CSV", modifier = Modifier.size(18.dp))
+                            Spacer(Modifier.width(6.dp))
+                            Text("Export CSV", maxLines = 1)
+                        }
+                        OutlinedButton(
+                            onClick = { importCsvLauncher.launch(arrayOf("text/csv", "text/comma-separated-values", "*/*")) },
+                            modifier = Modifier.weight(1f).heightIn(min = 48.dp).testTag("btn_import_csv"),
+                            shape = RoundedCornerShape(14.dp)
+                        ) {
+                            Icon(Icons.Filled.Download, contentDescription = if (isBn) "CSV ইমপোর্ট" else "Import CSV", modifier = Modifier.size(18.dp))
+                            Spacer(Modifier.width(6.dp))
+                            Text("Import CSV", maxLines = 1)
+                        }
+                    }
+
+                    HorizontalDivider(color = MaterialTheme.colorScheme.outline.copy(alpha = 0.25f))
                     SettingsClickRow3D(
                         icon = Icons.Filled.FileDownload,
                         topColor = Color(0xFF818CF8),
                         bottomColor = Color(0xFF3730A3),
-                        title = if (isBn) "সব ডেটা এক্সপোর্ট (CSV)" else "Export All Data (CSV)",
+                        title = if (isBn) "রিপোর্ট শেয়ার করুন (CSV)" else "Quick Share Report (CSV)",
                         subtitle = "${state.transactions.size} transactions"
                     ) {
                         val m = state.dashboard
@@ -507,22 +756,29 @@ fun SettingsScreen(
                 DeveloperInfoCard(onCopied = { vm.showToast(it) })
             }
 
-            // 7. About, Privacy Policy, Terms & FAQ Hub
+            // 7. App Rules (Flow Art), About, Privacy Policy, Terms & FAQ Hub
             item {
-                SettingsGlassGroup(if (isBn) "অ্যাপ তথ্য, নীতিমালা ও FAQ" else "About, Legal & FAQ") {
+                SettingsGlassGroup(if (isBn) "ব্যবহারের নিয়মাবলি, নীতিমালা ও FAQ" else "Rules, About, Legal & FAQ") {
+                    SettingsClickRow3D(
+                        icon = Icons.Filled.AutoStories,
+                        topColor = Color(0xFF818CF8),
+                        bottomColor = Color(0xFF3730A3),
+                        title = if (isBn) "Rules (ব্যবহারের নিয়মাবলি ও Flow Art)" else "App Rules & Visual Flow Guide",
+                        subtitle = if (isBn) "আইকন ও ধাপসহ পুরো অ্যাপ চালানোর নিয়ম" else "Step-by-step illustrated guide"
+                    ) { onNavigate(Routes.APP_RULES) }
                     SettingsClickRow3D(
                         icon = Icons.Filled.Info,
                         topColor = RoyalBlueBright,
                         bottomColor = RoyalBlue,
                         title = if (isBn) "অ্যাপ সম্পর্কে (About)" else "About NoteBook Mini",
-                        subtitle = "Version 2.0.1 • Glass Edition"
+                        subtitle = "Version 2.0.1 • Play Store Safe"
                     ) { onNavigate(Routes.LEGAL_INFO) }
                     SettingsClickRow3D(
                         icon = Icons.Filled.PrivacyTip,
                         topColor = Color(0xFF2DD4BF),
                         bottomColor = Color(0xFF0F766E),
                         title = if (isBn) "গোপনীয়তা নীতি, শর্তাবলী ও FAQ" else "Privacy Policy, Terms & FAQ",
-                        subtitle = s.offlineBadge
+                        subtitle = if (isBn) "নিরাপদ লোকাল স্টোরেজ ও প্রাইভেসি নীতিমালা" else "Local privacy & safety policy"
                     ) { onNavigate(Routes.LEGAL_INFO) }
                 }
             }

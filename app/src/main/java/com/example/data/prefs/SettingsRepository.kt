@@ -62,7 +62,8 @@ data class UserSettings(
     val showSavingsOnDashboard: Boolean = true,
     val showCurrencyBalancesOnDashboard: Boolean = true,
     val showPendingRentOnDashboard: Boolean = true,
-    val onlineRatesEnabled: Boolean = false
+    val onlineRatesEnabled: Boolean = true,
+    val lastRateSyncMs: Long = 0L
 )
 
 class SettingsRepository(private val context: Context) {
@@ -99,6 +100,8 @@ class SettingsRepository(private val context: Context) {
         val SHOW_SAVINGS = booleanPreferencesKey("show_savings")
         val SHOW_CURRENCIES = booleanPreferencesKey("show_currencies")
         val SHOW_RENT = booleanPreferencesKey("show_rent")
+        val ONLINE_RATES = booleanPreferencesKey("online_rates_enabled")
+        val LAST_RATE_SYNC = longPreferencesKey("last_rate_sync_ms")
     }
 
     val settingsFlow: Flow<UserSettings> = context.settingsDataStore.data.map { p ->
@@ -144,7 +147,9 @@ class SettingsRepository(private val context: Context) {
             showBudgetOnDashboard = p[Keys.SHOW_BUDGET] ?: true,
             showSavingsOnDashboard = p[Keys.SHOW_SAVINGS] ?: true,
             showCurrencyBalancesOnDashboard = p[Keys.SHOW_CURRENCIES] ?: true,
-            showPendingRentOnDashboard = p[Keys.SHOW_RENT] ?: true
+            showPendingRentOnDashboard = p[Keys.SHOW_RENT] ?: true,
+            onlineRatesEnabled = p[Keys.ONLINE_RATES] ?: true,
+            lastRateSyncMs = p[Keys.LAST_RATE_SYNC] ?: 0L
         )
     }
 
@@ -294,6 +299,14 @@ class SettingsRepository(private val context: Context) {
 
     suspend fun setRemindersEnabled(enabled: Boolean) {
         context.settingsDataStore.edit { it[Keys.REMINDERS] = enabled }
+    }
+
+    suspend fun setOnlineRatesEnabled(enabled: Boolean) {
+        context.settingsDataStore.edit { it[Keys.ONLINE_RATES] = enabled }
+    }
+
+    suspend fun setLastRateSyncMs(ms: Long) {
+        context.settingsDataStore.edit { it[Keys.LAST_RATE_SYNC] = ms }
     }
 
     suspend fun updateDashboardToggle(key: String, value: Boolean) {

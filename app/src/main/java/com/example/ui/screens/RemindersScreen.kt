@@ -1,6 +1,7 @@
 package com.example.ui.screens
 
 import android.Manifest
+import android.content.pm.PackageManager
 import android.os.Build
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -14,21 +15,30 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.NotificationsActive
+import androidx.compose.material.icons.filled.Send
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import androidx.core.content.ContextCompat
 import com.example.core.DateUtil
 import com.example.data.db.ReminderEntity
 import com.example.ui.components.EmptyStateCard
+import com.example.ui.components.GlassCard
+import com.example.ui.components.Icon3DBadge
 import com.example.ui.components.NoteBookTopBar
 import com.example.ui.i18n.LocalStrings
+import com.example.ui.theme.GoldDeep
+import com.example.ui.theme.GoldLight
 import com.example.ui.theme.LocalFinanceColors
 import com.example.ui.vm.AppUiState
 import com.example.ui.vm.AppViewModel
+import com.example.ui.vm.ToastType
 import kotlinx.coroutines.launch
 
 @Composable
@@ -40,56 +50,154 @@ fun RemindersScreen(
     val s = LocalStrings.current
     val fc = LocalFinanceColors.current
     val isBn = s.isBn
+    val context = LocalContext.current
     val scope = rememberCoroutineScope()
     var showAdd by remember { mutableStateOf(false) }
 
     val notifPermLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
-        if (granted) showAdd = true
-        else vm.showToast(if (isBn) "রিমাইন্ডারের জন্য নোটিফিকেশন অনুমতি প্রয়োজন" else "Notification permission required for reminders")
+        if (granted) {
+            vm.setRemindersEnabled(true)
+            vm.sendTestOfflineNotification()
+        } else {
+            vm.showToast(
+                if (isBn) "রিমাইন্ডারের জন্য নোটিফিকেশন অনুমতি প্রয়োজন" else "Notification permission required",
+                ToastType.WARNING
+            )
+        }
+    }
+
+    val ensureNotifPermission: (() -> Unit) -> Unit = { onGranted ->
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+            ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
+        ) {
+            notifPermLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+        } else {
+            onGranted()
+        }
     }
 
     Scaffold(
+        containerColor = Color.Transparent,
         topBar = { NoteBookTopBar(title = s.remindersTitle, onBack = onBack) },
         floatingActionButton = {
             FloatingActionButton(
-                onClick = {
-                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-                        notifPermLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
-                    } else {
-                        showAdd = true
-                    }
-                },
-                containerColor = MaterialTheme.colorScheme.primary
+                onClick = { ensureNotifPermission { showAdd = true } },
+                containerColor = MaterialTheme.colorScheme.primary,
+                modifier = Modifier.testTag("reminder_add_fab")
             ) {
                 Icon(Icons.Filled.Add, contentDescription = s.add, tint = Color.White)
             }
         }
     ) { pad ->
-        if (state.reminders.isEmpty()) {
-            Box(Modifier.fillMaxSize().padding(pad).background(MaterialTheme.colorScheme.background).padding(16.dp)) {
-                EmptyStateCard(
-                    icon = Icons.Filled.NotificationsActive,
-                    title = if (isBn) "কোনো রিমাইন্ডার সেট করা নেই" else "No reminders yet",
-                    subtitle = if (isBn) "বাসা ভাড়া, বিদ্যুৎ, গ্যাস, পানি, ইন্টারনেট বা ধার পরিশোধের অফলাইন রিমাইন্ডার সেট করুন।" else "Schedule offline rent, bill, loan, and custom payment reminders.",
-                    actionLabel = s.add,
-                    onAction = {
-                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) notifPermLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
-                        else showAdd = true
+        LazyColumn(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(pad)
+                .background(Color.Transparent),
+            contentPadding = PaddingValues(16.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            // Master Offline Push Notification Control Glass Card
+            item {
+                GlassCard(modifier = Modifier.fillMaxWidth(), cornerRadius = 22.dp) {
+                    Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(12.dp)
+                        ) {
+                            Icon3DBadge(
+                                icon = Icons.Filled.NotificationsActive,
+                                topColor = GoldLight,
+                                bottomColor = GoldDeep,
+                                size = 42.dp,
+                                iconSize = 21.dp,
+                                cornerRadius = 13.dp
+                            )
+                            Column(Modifier.weight(1f)) {
+                                Text(
+                                    if (isBn) "অফলাইন পুশ নোটিফিকেশন" else "Offline Push Notifications",
+                                    style = MaterialTheme.typography.titleSmall,
+                                    fontWeight = FontWeight.Bold
+                                )
+                                Text(
+                                    if (state.settings.remindersEnabled) {
+                                        if (isBn) "সক্রিয় • ইন্টারনেট ছাড়াই অ্যালার্ট কাজ করবে" else "Active • Local alerts work offline"
+                                    } else {
+                                        if (isBn) "বন্ধ আছে" else "Paused"
+                                    },
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                            Switch(
+                                checked = state.settings.remindersEnabled,
+                                onCheckedChange = { enabled ->
+                                    if (enabled) ensureNotifPermission { vm.setRemindersEnabled(true) }
+                                    else vm.setRemindersEnabled(false)
+                                },
+                                modifier = Modifier.testTag("switch_offline_push")
+                            )
+                        }
+                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Button(
+                                onClick = { ensureNotifPermission { vm.sendTestOfflineNotification() } },
+                                modifier = Modifier.weight(1f).heightIn(min = 48.dp).testTag("btn_test_notification"),
+                                shape = RoundedCornerShape(14.dp)
+                            ) {
+                                Icon(Icons.Filled.Send, contentDescription = null, modifier = Modifier.size(16.dp))
+                                Spacer(Modifier.width(6.dp))
+                                Text(if (isBn) "টেস্ট নোটিফিকেশন" else "Test Alert", maxLines = 1)
+                            }
+                            OutlinedButton(
+                                onClick = {
+                                    ensureNotifPermission {
+                                        scope.launch {
+                                            vm.repo.saveReminder(
+                                                ReminderEntity(
+                                                    title = if (isBn) "দৈনিক হিসাব রিমাইন্ডার" else "Daily Expense Log",
+                                                    message = if (isBn) "আজকের আয়-ব্যয় লিখে রাখুন।" else "Log today's income and expenses.",
+                                                    type = "PAYMENT",
+                                                    triggerAtMs = System.currentTimeMillis() + DateUtil.DAY_MS,
+                                                    repeatRule = "DAILY",
+                                                    isEnabled = true
+                                                )
+                                            )
+                                            vm.showToast(if (isBn) "দৈনিক রিমাইন্ডার চালু হয়েছে" else "Daily reminder enabled", ToastType.SAVED)
+                                        }
+                                    }
+                                },
+                                modifier = Modifier.weight(1f).heightIn(min = 48.dp),
+                                shape = RoundedCornerShape(14.dp)
+                            ) {
+                                Text(if (isBn) "দৈনিক সেট করুন" else "Add Daily", maxLines = 1)
+                            }
+                        }
                     }
-                )
+                }
             }
-        } else {
-            LazyColumn(
-                modifier = Modifier.fillMaxSize().padding(pad).background(MaterialTheme.colorScheme.background),
-                contentPadding = PaddingValues(16.dp),
-                verticalArrangement = Arrangement.spacedBy(10.dp)
-            ) {
+
+            if (state.reminders.isEmpty()) {
+                item {
+                    EmptyStateCard(
+                        icon = Icons.Filled.NotificationsActive,
+                        title = if (isBn) "কোনো রিমাইন্ডার সেট করা নেই" else "No reminders yet",
+                        subtitle = if (isBn) "বাসা ভাড়া, বিদ্যুৎ, গ্যাস, পানি, ইন্টারনেট বা ধার পরিশোধের অফলাইন রিমাইন্ডার সেট করুন।" else "Schedule offline rent, bill, loan, and custom payment reminders.",
+                        actionLabel = s.add,
+                        onAction = { ensureNotifPermission { showAdd = true } }
+                    )
+                }
+            } else {
                 items(state.reminders, key = { it.id }) { rem ->
-                    Card(shape = RoundedCornerShape(16.dp), colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)) {
+                    GlassCard(modifier = Modifier.fillMaxWidth(), cornerRadius = 18.dp) {
                         Row(Modifier.fillMaxWidth().padding(14.dp), verticalAlignment = Alignment.CenterVertically) {
                             Column(Modifier.weight(1f)) {
                                 Text(rem.title, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
-                                Text("${rem.type} • ${rem.repeatRule} • ${DateUtil.formatDateTime(rem.triggerAtMs, isBn)}", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                Text(
+                                    "${rem.type} • ${rem.repeatRule} • ${DateUtil.formatDateTime(rem.triggerAtMs, isBn)}",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
                             }
                             Switch(
                                 checked = rem.isEnabled,
@@ -97,7 +205,12 @@ fun RemindersScreen(
                                     scope.launch { vm.repo.saveReminder(rem.copy(isEnabled = enabled)) }
                                 }
                             )
-                            IconButton(onClick = { scope.launch { vm.repo.deleteReminder(rem.id) } }) {
+                            IconButton(onClick = {
+                                scope.launch {
+                                    vm.repo.deleteReminder(rem.id)
+                                    vm.showToast(if (isBn) "রিমাইন্ডার মুছে ফেলা হয়েছে" else "Reminder deleted", ToastType.DELETED)
+                                }
+                            }) {
                                 Icon(Icons.Filled.Delete, contentDescription = s.delete, tint = fc.expense)
                             }
                         }
@@ -146,7 +259,7 @@ fun RemindersScreen(
                                 isEnabled = true
                             )
                         )
-                        vm.showToast(if (isBn) "রিমাইন্ডার সেট হয়েছে" else "Reminder scheduled")
+                        vm.showToast(if (isBn) "রিমাইন্ডার সেট হয়েছে" else "Reminder scheduled", ToastType.SAVED)
                         showAdd = false
                     }
                 }) { Text(s.save) }

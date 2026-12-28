@@ -35,7 +35,10 @@ import androidx.compose.ui.unit.sp
 import com.example.R
 import com.example.core.DateUtil
 import com.example.core.Money
+import com.example.data.db.TransactionEntity
+import com.example.data.db.TxType
 import com.example.data.prefs.AppThemeMode
+import com.example.domain.AccountingEngine
 import com.example.ui.components.*
 import com.example.ui.i18n.LocalStrings
 import com.example.ui.navigation.Routes
@@ -48,6 +51,8 @@ fun HomeDashboardScreen(
     onNavigate: (String) -> Unit,
     onCycleTheme: () -> Unit,
     onTogglePrivacy: () -> Unit,
+    onOpenExpenseMonth: (String) -> Unit = { onNavigate(Routes.TX_LIST_EXPENSE) },
+    onDeleteTx: ((Long) -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
     val s = LocalStrings.current
@@ -61,6 +66,8 @@ fun HomeDashboardScreen(
     val m = state.dashboard
     val nowMs = remember { DateUtil.nowMs() }
     val (curY, curM) = remember { DateUtil.currentYearMonth() }
+    val (prevY, prevM) = remember(curY, curM) { DateUtil.prevMonth(curY, curM) }
+    val (nextY, nextM) = remember(curY, curM) { DateUtil.nextMonth(curY, curM) }
     val curMonthKey = remember { DateUtil.yearMonthKey(curY, curM) }
 
     val fmt = { minor: Long ->
@@ -68,6 +75,33 @@ fun HomeDashboardScreen(
         else Money.format(minor, baseCur.symbol, baseCur.decimalDigits, bnDigits)
     }
     var selectedChartTab by remember { mutableIntStateOf(0) }
+    var longPressedTx by remember { mutableStateOf<TransactionEntity?>(null) }
+    var confirmingDeleteTx by remember { mutableStateOf<TransactionEntity?>(null) }
+
+    val prevMonthExp = remember(state.transactions, state.settings.baseCurrency, state.currenciesByCode, prevY, prevM) {
+        val start = DateUtil.monthStartMs(prevY, prevM)
+        val end = DateUtil.monthEndMs(prevY, prevM)
+        state.transactions.filter { it.type == TxType.EXPENSE && it.dateMs in start..end }.fold(0L) { acc, tx ->
+            val b = AccountingEngine.resolveBaseMinor(tx, state.settings.baseCurrency, state.currenciesByCode)
+            if (b != null) Money.safeAdd(acc, b) else acc
+        }
+    }
+    val currMonthExp = remember(state.transactions, state.settings.baseCurrency, state.currenciesByCode, curY, curM) {
+        val start = DateUtil.monthStartMs(curY, curM)
+        val end = DateUtil.monthEndMs(curY, curM)
+        state.transactions.filter { it.type == TxType.EXPENSE && it.dateMs in start..end }.fold(0L) { acc, tx ->
+            val b = AccountingEngine.resolveBaseMinor(tx, state.settings.baseCurrency, state.currenciesByCode)
+            if (b != null) Money.safeAdd(acc, b) else acc
+        }
+    }
+    val nextMonthExp = remember(state.transactions, state.settings.baseCurrency, state.currenciesByCode, nextY, nextM) {
+        val start = DateUtil.monthStartMs(nextY, nextM)
+        val end = DateUtil.monthEndMs(nextY, nextM)
+        state.transactions.filter { it.type == TxType.EXPENSE && it.dateMs in start..end }.fold(0L) { acc, tx ->
+            val b = AccountingEngine.resolveBaseMinor(tx, state.settings.baseCurrency, state.currenciesByCode)
+            if (b != null) Money.safeAdd(acc, b) else acc
+        }
+    }
 
     // Theme icon rotates smoothly when theme mode changes
     val themeIcon = when (settings.themeMode) {
@@ -275,14 +309,32 @@ fun HomeDashboardScreen(
                             }
                         }
 
-                        Text(
-                            text = fmt(m?.availableBalanceMinor ?: 0L),
-                            fontFamily = if (bnDigits && !hideBal) HindSiliguriFamily else DisplayNumberFamily,
-                            fontSize = 33.sp,
-                            fontWeight = FontWeight.ExtraBold,
-                            color = Color.White,
-                            modifier = Modifier.testTag("dashboard_available_balance")
-                        )
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(16.dp))
+                                .clickable { onTogglePrivacy() }
+                                .testTag("dashboard_balance_tap_zone")
+                                .padding(vertical = 2.dp)
+                        ) {
+                            Text(
+                                text = fmt(m?.availableBalanceMinor ?: 0L),
+                                fontFamily = if (bnDigits && !hideBal) HindSiliguriFamily else DisplayNumberFamily,
+                                fontSize = 33.sp,
+                                fontWeight = FontWeight.ExtraBold,
+                                color = Color.White,
+                                modifier = Modifier.testTag("dashboard_available_balance")
+                            )
+                            Text(
+                                text = if (hideBal) {
+                                    if (isBn) "ব্যালেন্স দেখতে এখানে ট্যাপ করুন" else "Tap to show balance"
+                                } else {
+                                    if (isBn) "ব্যালেন্স লুকাতে এখানে ট্যাপ করুন" else "Tap to hide balance"
+                                },
+                                style = MaterialTheme.typography.labelSmall,
+                                color = Color.White.copy(alpha = 0.72f)
+                            )
+                        }
 
                         // Live Income − Expense Visual Ratio Bar
                         Column(verticalArrangement = Arrangement.spacedBy(5.dp)) {
@@ -441,6 +493,112 @@ fun HomeDashboardScreen(
                     onClick = { onNavigate(Routes.REPORTS) },
                     modifier = Modifier.weight(1f).testTag("dashboard_curr_month_card")
                 )
+            }
+        }
+
+        // 2b. 3-Month Expense Planner Card (Previous | Current | Upcoming with quick Add)
+        item {
+            GlassCard(
+                modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp),
+                cornerRadius = 24.dp
+            ) {
+                Column(
+                    modifier = Modifier.fillMaxWidth().padding(14.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = if (isBn) "মাসিক খরচের হিসাব (গত • এই • আগামী)" else "Monthly Expenses (Prev • Curr • Next)",
+                            style = MaterialTheme.typography.titleSmall,
+                            fontWeight = FontWeight.Bold
+                        )
+                        Text(
+                            text = if (isBn) "খাত" else "Categories",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = MaterialTheme.colorScheme.primary,
+                            fontWeight = FontWeight.Bold,
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(8.dp))
+                                .clickable { onNavigate(Routes.CATEGORIES) }
+                                .padding(horizontal = 8.dp, vertical = 4.dp)
+                        )
+                    }
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        val monthCards = listOf(
+                            Triple(
+                                "PREV",
+                                if (isBn) "গত মাস" else "Previous",
+                                Pair(prevMonthExp, DateUtil.monthStartMs(prevY, prevM) + DateUtil.DAY_MS * 14)
+                            ),
+                            Triple(
+                                "MONTH",
+                                if (isBn) "এই মাস" else "Current",
+                                Pair(currMonthExp, System.currentTimeMillis())
+                            ),
+                            Triple(
+                                "UPCOMING",
+                                if (isBn) "আগামী মাস" else "Upcoming",
+                                Pair(nextMonthExp, DateUtil.monthStartMs(nextY, nextM) + DateUtil.DAY_MS)
+                            )
+                        )
+                        monthCards.forEach { (key, label, pair) ->
+                            val (amt, addDateMs) = pair
+                            val accent = when (key) {
+                                "PREV" -> RoyalBlue
+                                "UPCOMING" -> Color(0xFF7C3AED)
+                                else -> fc.expense
+                            }
+                            Surface(
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .clip(RoundedCornerShape(16.dp))
+                                    .clickable { onOpenExpenseMonth(key) }
+                                    .testTag("home_exp_${key.lowercase()}"),
+                                shape = RoundedCornerShape(16.dp),
+                                color = accent.copy(alpha = if (isDark) 0.22f else 0.10f),
+                                border = BorderStroke(1.dp, accent.copy(alpha = 0.28f))
+                            ) {
+                                Column(
+                                    modifier = Modifier.padding(10.dp),
+                                    verticalArrangement = Arrangement.spacedBy(4.dp)
+                                ) {
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Text(label, style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.Bold, color = accent, maxLines = 1)
+                                        Box(
+                                            modifier = Modifier
+                                                .minimumInteractiveComponentSize()
+                                                .size(24.dp)
+                                                .clip(CircleShape)
+                                                .background(accent.copy(alpha = 0.18f))
+                                                .clickable { onNavigate(Routes.editTx(TxType.EXPENSE, txId = 0L, dateMs = addDateMs)) },
+                                            contentAlignment = Alignment.Center
+                                        ) {
+                                            Icon(Icons.Filled.Add, contentDescription = "Add $label expense", tint = accent, modifier = Modifier.size(14.dp))
+                                        }
+                                    }
+                                    Text(
+                                        text = fmt(amt),
+                                        style = MaterialTheme.typography.labelLarge,
+                                        fontWeight = FontWeight.ExtraBold,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
             }
         }
 
@@ -839,10 +997,61 @@ fun HomeDashboardScreen(
                     useBengaliDigits = bnDigits,
                     isBengali = isBn,
                     onClick = { onNavigate(Routes.txDetail(tx.id)) },
+                    onLongClick = { longPressedTx = tx },
                     modifier = Modifier.padding(horizontal = 16.dp)
                 )
             }
         }
+    }
+
+    longPressedTx?.let { tx ->
+        TxHoldActionDialog(
+            tx = tx,
+            isBn = isBn,
+            onView = {
+                longPressedTx = null
+                onNavigate(Routes.txDetail(tx.id))
+            },
+            onAddNew = {
+                longPressedTx = null
+                onNavigate(Routes.editTx(tx.type, txId = 0L, dateMs = tx.dateMs))
+            },
+            onEdit = {
+                longPressedTx = null
+                onNavigate(Routes.editTx(tx.type, txId = tx.id))
+            },
+            onDelete = {
+                longPressedTx = null
+                confirmingDeleteTx = tx
+            },
+            onDismiss = { longPressedTx = null }
+        )
+    }
+
+    confirmingDeleteTx?.let { tx ->
+        AlertDialog(
+            onDismissRequest = { confirmingDeleteTx = null },
+            shape = RoundedCornerShape(24.dp),
+            title = { Text(if (isBn) "লেনদেন মুছে ফেলবেন?" else "Delete Transaction?") },
+            text = {
+                Text(
+                    if (isBn) "\"${tx.title.ifBlank { tx.categoryNameSnapshot }}\" স্থায়ীভাবে মুছে ফেলা হবে।"
+                    else "Permanently delete \"${tx.title.ifBlank { tx.categoryNameSnapshot }}\"?"
+                )
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        confirmingDeleteTx = null
+                        onDeleteTx?.invoke(tx.id)
+                    },
+                    colors = ButtonDefaults.buttonColors(containerColor = fc.expense)
+                ) { Text(s.delete, color = Color.White) }
+            },
+            dismissButton = {
+                TextButton(onClick = { confirmingDeleteTx = null }) { Text(s.cancel) }
+            }
+        )
     }
 }
 

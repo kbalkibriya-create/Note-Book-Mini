@@ -7,6 +7,7 @@ import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.viewModels
+import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.*
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -69,8 +70,23 @@ class MainActivity : FragmentActivity() {
                 AppStrings(isBn = state.settings.language == "bn")
             }
 
+            val statusBarColor by animateColorAsState(
+                targetValue = when (state.settings.themeMode) {
+                    AppThemeMode.LIGHT -> Color(0xFFEEF4FF)
+                    AppThemeMode.DARK -> Color(0xFF08142B)
+                    AppThemeMode.AMOLED -> Color(0xFF000000)
+                },
+                animationSpec = tween(260),
+                label = "statusBarBg"
+            )
+            val statusBarDividerColor by animateColorAsState(
+                targetValue = if (isDark) Color.White.copy(alpha = 0.08f) else RoyalBlue.copy(alpha = 0.12f),
+                animationSpec = tween(260),
+                label = "statusBarDivider"
+            )
+
             // Real edge-to-edge system bar icon contrast synced live with theme mode!
-            LaunchedEffect(isDark) {
+            LaunchedEffect(state.settings.themeMode) {
                 enableEdgeToEdge(
                     statusBarStyle = if (isDark) SystemBarStyle.dark(AndroidColor.TRANSPARENT)
                     else SystemBarStyle.light(AndroidColor.TRANSPARENT, AndroidColor.TRANSPARENT),
@@ -107,6 +123,7 @@ class MainActivity : FragmentActivity() {
                                 val navBackStack by navController.currentBackStackEntryAsState()
                                 val currentRoute = navBackStack?.destination?.route
                                 var showAddSheet by remember { mutableStateOf(false) }
+                                var expenseInitialFilter by remember { mutableStateOf("MONTH") }
 
                                 val showBottomBar = currentRoute in setOf(
                                     Routes.HOME, Routes.HISAB, Routes.REPORTS, Routes.SETTINGS
@@ -174,7 +191,12 @@ class MainActivity : FragmentActivity() {
                                                 state = state,
                                                 onNavigate = navigateTo,
                                                 onCycleTheme = { viewModel.cycleThemeMode() },
-                                                onTogglePrivacy = { viewModel.toggleHideBalances() }
+                                                onTogglePrivacy = { viewModel.toggleHideBalances() },
+                                                onOpenExpenseMonth = { filterKey ->
+                                                    expenseInitialFilter = filterKey
+                                                    navigateTo(Routes.TX_LIST_EXPENSE)
+                                                },
+                                                onDeleteTx = { txId -> viewModel.deleteTransaction(txId) }
                                             )
                                         }
                                         composable(Routes.HISAB) {
@@ -192,18 +214,29 @@ class MainActivity : FragmentActivity() {
                                                 onBack = { navController.popBackStack() }
                                             )
                                         }
+                                        composable(Routes.APP_RULES) {
+                                            AppRulesScreen(onBack = { navController.popBackStack() })
+                                        }
+                                        composable(Routes.CATEGORIES) {
+                                            CategoryManagerScreen(state = state, vm = viewModel) {
+                                                navController.popBackStack()
+                                            }
+                                        }
                                         composable(
                                             route = Routes.EDIT_TX,
                                             arguments = listOf(
                                                 navArgument("type") { type = NavType.StringType; defaultValue = TxType.EXPENSE },
-                                                navArgument("txId") { type = NavType.LongType; defaultValue = 0L }
+                                                navArgument("txId") { type = NavType.LongType; defaultValue = 0L },
+                                                navArgument("dateMs") { type = NavType.LongType; defaultValue = 0L }
                                             )
                                         ) { entry ->
                                             val type = entry.arguments?.getString("type") ?: TxType.EXPENSE
                                             val txId = entry.arguments?.getLong("txId") ?: 0L
+                                            val dateMs = entry.arguments?.getLong("dateMs") ?: 0L
                                             TransactionEditorScreen(
                                                 initialType = type,
                                                 txId = txId,
+                                                initialDateMs = dateMs,
                                                 state = state,
                                                 vm = viewModel,
                                                 onSaved = { navController.popBackStack() },
@@ -211,10 +244,23 @@ class MainActivity : FragmentActivity() {
                                             )
                                         }
                                         composable(Routes.TX_LIST_INCOME) {
-                                            TransactionListScreen(TxType.INCOME, state, navigateTo) { navController.popBackStack() }
+                                            TransactionListScreen(
+                                                type = TxType.INCOME,
+                                                state = state,
+                                                onNavigate = navigateTo,
+                                                onBack = { navController.popBackStack() },
+                                                onDeleteTx = { txId -> viewModel.deleteTransaction(txId) }
+                                            )
                                         }
                                         composable(Routes.TX_LIST_EXPENSE) {
-                                            TransactionListScreen(TxType.EXPENSE, state, navigateTo) { navController.popBackStack() }
+                                            TransactionListScreen(
+                                                type = TxType.EXPENSE,
+                                                state = state,
+                                                onNavigate = navigateTo,
+                                                onBack = { navController.popBackStack() },
+                                                initialDateFilter = expenseInitialFilter,
+                                                onDeleteTx = { txId -> viewModel.deleteTransaction(txId) }
+                                            )
                                         }
                                         composable(
                                             route = Routes.TX_DETAIL,
@@ -275,6 +321,21 @@ class MainActivity : FragmentActivity() {
                                     )
                                 }
                             }
+                        }
+
+                        // Fixed top status bar synced automatically to Light / Dark / AMOLED theme
+                        Column(
+                            modifier = Modifier
+                                .align(Alignment.TopCenter)
+                                .fillMaxWidth()
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .windowInsetsTopHeight(WindowInsets.statusBars)
+                                    .background(statusBarColor)
+                            )
+                            HorizontalDivider(thickness = 0.8.dp, color = statusBarDividerColor)
                         }
 
                         // Global iOS Dynamic Island Animated Toast Popup Overlay (top)

@@ -42,6 +42,7 @@ import kotlinx.coroutines.launch
 fun TransactionEditorScreen(
     initialType: String,
     txId: Long,
+    initialDateMs: Long = 0L,
     state: AppUiState,
     vm: AppViewModel,
     onSaved: () -> Unit,
@@ -72,7 +73,11 @@ fun TransactionEditorScreen(
     var paymentMethod by remember(existing) { mutableStateOf(existing?.paymentMethod ?: "Cash") }
     var description by remember(existing) { mutableStateOf(existing?.description ?: "") }
     var tags by remember(existing) { mutableStateOf(existing?.tags ?: "") }
-    var dateMs by remember(existing) { mutableLongStateOf(existing?.dateMs ?: System.currentTimeMillis()) }
+    var dateMs by remember(existing, initialDateMs) {
+        mutableLongStateOf(
+            existing?.dateMs ?: if (initialDateMs > 0L) initialDateMs else System.currentTimeMillis()
+        )
+    }
 
     val pendingAttachments = remember { mutableStateListOf<Pair<String, String>>() }
     var showDatePicker by remember { mutableStateOf(false) }

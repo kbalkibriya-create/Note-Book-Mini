@@ -8,7 +8,9 @@ import com.example.NoteBookMiniApp
 import com.example.core.BackupPreview
 import com.example.core.BackupResult
 import com.example.core.DateUtil
+import com.example.core.LiveRateFetcher
 import com.example.core.SecurityManager
+import com.example.core.SimpleTransferResult
 import com.example.data.db.*
 import com.example.data.prefs.AppAccent
 import com.example.data.prefs.AppThemeMode
@@ -20,6 +22,7 @@ import com.example.domain.DashboardMetrics
 import com.example.domain.MonthlySummary
 import com.example.domain.YearlySummary
 import com.example.export.ReportExportRequest
+import com.example.reminder.BudgetAlertNotifier
 import kotlinx.coroutines.flow.*
 import kotlinx.coroutines.launch
 
@@ -97,11 +100,13 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
     val settingsRepo = container.settingsRepository
     val storage = container.storageManager
     val backupManager = container.backupManager
+    val jsonCsvHelper = container.jsonCsvBackupHelper
     val reportExporter = container.reportExporter
 
     private val _isLocked = MutableStateFlow(false)
     private val _toast = MutableStateFlow<ToastBanner?>(null)
     private var lockCheckedOnLaunch = false
+    private val alertedBudgets = mutableMapOf<String, Int>() // key: yearMonth:scope -> highest alerted level (1=warn, 2=exceeded)
 
     private val coreFlow = combine(
         settingsRepo.settingsFlow,
@@ -246,6 +251,63 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                     _isLocked.value = true
                 }
                 lockCheckedOnLaunch = true
+                // Silently sync live market FX rates if enabled and older than 6 hours (graceful offline fallback)
+                if (s.onlineRatesEnabled && System.currentTimeMillis() - s.lastRateSyncMs > 6L * 60L * 60L * 1000L) {
+                    syncLiveCurrencyRates(silent = true)
+                }
+            }
+        }
+        // Automatically watch monthly budget usage and trigger warning notifications
+        viewModelScope.launch {
+            uiState.collect { st ->
+                checkBudgetThresholds(st)
+            }
+        }
+    }
+
+    private fun checkBudgetThresholds(st: AppUiState) {
+        if (!st.settings.remindersEnabled || st.budgets.isEmpty() || st.transactions.isEmpty()) return
+        val (cy, cm) = DateUtil.currentYearMonth()
+        val monthKey = DateUtil.yearMonthKey(cy, cm)
+        val monthBudgets = st.budgets.filter { it.yearMonth == monthKey && it.currencyCode == st.settings.baseCurrency }
+        if (monthBudgets.isEmpty()) return
+        val summary = monthlySummary(cy, cm)
+        val isBn = st.settings.language == "bn"
+        val baseCur = st.baseCurrencyEntity
+
+        for (b in monthBudgets) {
+            if (b.limitMinor <= 0L) continue
+            val spent = when (b.scopeKey) {
+                "OVERALL" -> summary.expenseMinor
+                "RENT" -> summary.rentPaidMinor
+                "BILLS" -> summary.billsPaidMinor
+                "GROCERY" -> summary.marketExpenseMinor
+                else -> summary.expenseByCategory.firstOrNull { it.categoryName.equals(b.displayName, true) }?.amountMinor ?: 0L
+            }
+            val pct = ((spent.toDouble() / b.limitMinor.toDouble()) * 100.0).toInt()
+            val key = "${b.yearMonth}:${b.scopeKey}"
+            val prevLevel = alertedBudgets[key] ?: 0
+            val level = when {
+                pct >= 100 -> 2
+                pct >= b.warningPercent -> 1
+                else -> 0
+            }
+            if (level > prevLevel) {
+                alertedBudgets[key] = level
+                val fmtSpent = com.example.core.Money.format(spent, baseCur.symbol, baseCur.decimalDigits, st.settings.useBengaliDigits)
+                val fmtLimit = com.example.core.Money.format(b.limitMinor, baseCur.symbol, baseCur.decimalDigits, st.settings.useBengaliDigits)
+                val title = if (level == 2) {
+                    if (isBn) "বাজেট অতিক্রম করেছে!" else "Budget Limit Exceeded!"
+                } else {
+                    if (isBn) "বাজেট সতর্কতা ($pct%)" else "Budget Warning ($pct%)"
+                }
+                val msg = if (isBn) {
+                    "${b.displayName}: $fmtSpent / $fmtLimit খরচ হয়েছে"
+                } else {
+                    "${b.displayName}: Spent $fmtSpent of $fmtLimit"
+                }
+                BudgetAlertNotifier.sendBudgetWarning(getApplication(), key.hashCode(), title, msg)
+                showToast("$title — ${b.displayName} ($pct%)", ToastType.WARNING)
             }
         }
     }
@@ -471,6 +533,79 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
 
     fun restoreBackup(uri: Uri, onDone: (BackupResult) -> Unit) = viewModelScope.launch {
         onDone(backupManager.restoreBackupFromUri(uri))
+    }
+
+    // JSON & CSV backup wrappers (financial records + notes + budgets)
+    fun exportJsonBackup(uri: Uri, onDone: (SimpleTransferResult) -> Unit) = viewModelScope.launch {
+        onDone(jsonCsvHelper.exportJson(uri))
+    }
+
+    fun importJsonBackup(uri: Uri, onDone: (SimpleTransferResult) -> Unit) = viewModelScope.launch {
+        onDone(jsonCsvHelper.importJson(uri))
+    }
+
+    fun exportCsvBackup(uri: Uri, onDone: (SimpleTransferResult) -> Unit) = viewModelScope.launch {
+        onDone(jsonCsvHelper.exportCsv(uri, uiState.value.currenciesByCode))
+    }
+
+    fun importCsvBackup(uri: Uri, onDone: (SimpleTransferResult) -> Unit) = viewModelScope.launch {
+        onDone(jsonCsvHelper.importCsv(uri, uiState.value.currenciesByCode, uiState.value.settings.baseCurrency))
+    }
+
+    fun setOnlineRatesEnabled(enabled: Boolean) = viewModelScope.launch {
+        settingsRepo.setOnlineRatesEnabled(enabled)
+        if (enabled) syncLiveCurrencyRates(silent = false)
+    }
+
+    fun syncLiveCurrencyRates(silent: Boolean = false, onDone: ((Boolean, String) -> Unit)? = null) = viewModelScope.launch {
+        val base = settingsRepo.settingsFlow.first().baseCurrency
+        val isBn = settingsRepo.settingsFlow.first().language == "bn"
+        val res = LiveRateFetcher.fetchRates(base)
+        if (res.success) {
+            res.ratesToBase.forEach { (fromCode, decStr) ->
+                repo.saveExchangeRate(fromCode, base, decStr, note = "Live Market (${res.source})")
+            }
+            settingsRepo.setLastRateSyncMs(res.fetchedAtMs)
+            val msg = if (isBn) "${res.ratesToBase.size} টি মুদ্রার লাইভ রেট আপডেট হয়েছে"
+            else "Synced ${res.ratesToBase.size} live market rates"
+            if (!silent) showToast(msg, ToastType.SAVED)
+            onDone?.invoke(true, msg)
+        } else {
+            val msg = if (isBn) "অফলাইন মোড: সংরক্ষিত রেট ব্যবহার করা হচ্ছে"
+            else "Offline: keeping cached exchange rates"
+            if (!silent) showToast(msg, ToastType.INFO)
+            onDone?.invoke(false, msg)
+        }
+    }
+
+    fun removePin() = viewModelScope.launch {
+        val s = settingsRepo.settingsFlow.first()
+        val keepBio = s.lockMode.usesBiometric()
+        val preferFace = s.lockMode == LockMode.FACE || s.lockMode == LockMode.PIN_AND_FACE
+        settingsRepo.setPin(null, null, keepBiometric = keepBio, preferFace = preferFace)
+        showToast(if (s.language == "bn") "PIN মুছে ফেলা হয়েছে" else "PIN removed", ToastType.DELETED)
+    }
+
+    fun removeBiometricAndFace() = viewModelScope.launch {
+        val s = settingsRepo.settingsFlow.first()
+        val hasPin = !s.pinHash.isNullOrBlank()
+        settingsRepo.setLockMode(if (hasPin) LockMode.PIN else LockMode.OFF)
+        showToast(if (s.language == "bn") "বায়োমেট্রিক/ফেস লক বন্ধ হয়েছে" else "Biometric/Face lock removed", ToastType.DELETED)
+    }
+
+    fun deleteTransaction(id: Long, onDone: (() -> Unit)? = null) = viewModelScope.launch {
+        val isBn = settingsRepo.settingsFlow.first().language == "bn"
+        repo.deleteTransaction(id)
+        showToast(if (isBn) "লেনদেন মুছে ফেলা হয়েছে" else "Transaction deleted", ToastType.DELETED)
+        onDone?.invoke()
+    }
+
+    fun sendTestOfflineNotification() = viewModelScope.launch {
+        val isBn = settingsRepo.settingsFlow.first().language == "bn"
+        val title = if (isBn) "NoteBook Mini রিমাইন্ডার" else "NoteBook Mini Reminder"
+        val msg = if (isBn) "অফলাইন পুশ নোটিফিকেশন সক্রিয় আছে! আজকের হিসাব লিখতে ভুলবেন না।" else "Offline notifications are active! Don't forget to log today's expenses."
+        BudgetAlertNotifier.sendBudgetWarning(getApplication(), 90099, title, msg)
+        showToast(if (isBn) "টেস্ট নোটিফিকেশন পাঠানো হয়েছে" else "Test notification sent", ToastType.SAVED)
     }
 
     fun resetAll(onDone: () -> Unit) = viewModelScope.launch {

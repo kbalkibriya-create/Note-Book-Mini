@@ -17,18 +17,23 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.core.DateUtil
+import com.example.core.Money
 import com.example.data.db.NoteEntity
+import com.example.ui.components.DatePickerDialogSimple
 import com.example.ui.components.EmptyStateCard
+import com.example.ui.components.GlassCard
 import com.example.ui.components.NoteBookTopBar
 import com.example.ui.i18n.LocalStrings
 import com.example.ui.theme.GoldDeep
 import com.example.ui.theme.LocalFinanceColors
 import com.example.ui.vm.AppUiState
 import com.example.ui.vm.AppViewModel
+import com.example.ui.vm.ToastType
 import kotlinx.coroutines.launch
 
 @Composable
@@ -43,13 +48,36 @@ fun NotebookScreen(
     val scope = rememberCoroutineScope()
 
     var filter by remember { mutableStateOf("ACTIVE") } // ACTIVE, PINNED, FAV, ARCHIVED, TRASH
+    var dateFilter by remember { mutableStateOf("ALL") } // ALL, TODAY, WEEK, MONTH, CUSTOM
+    var customStartMs by remember { mutableStateOf(DateUtil.monthStartMs(DateUtil.currentYearMonth().first, DateUtil.currentYearMonth().second)) }
+    var customEndMs by remember { mutableStateOf(DateUtil.nowMs()) }
+    var showStartPicker by remember { mutableStateOf(false) }
+    var showEndPicker by remember { mutableStateOf(false) }
+
+    var selectedCategory by remember { mutableStateOf("ALL") }
+    var sortBy by remember { mutableStateOf("NEWEST") } // NEWEST, OLDEST, TITLE_ASC, PINNED_FIRST
     var query by remember { mutableStateOf("") }
     var editingNote by remember { mutableStateOf<NoteEntity?>(null) }
     var showNewEditor by remember { mutableStateOf(false) }
 
-    val filtered = remember(state.notes, filter, query) {
+    val availableCategories = remember(state.notes) {
+        state.notes
+            .asSequence()
+            .filter { it.category.isNotBlank() }
+            .map { it.category.trim() }
+            .distinct()
+            .sorted()
+            .toList()
+    }
+
+    val filtered = remember(state.notes, filter, dateFilter, customStartMs, customEndMs, selectedCategory, sortBy, query) {
         val q = query.trim().lowercase()
-        state.notes.filter { n ->
+        val now = DateUtil.nowMs()
+        val (curY, curM) = DateUtil.currentYearMonth()
+        val cStart = DateUtil.startOfDayMs(minOf(customStartMs, customEndMs))
+        val cEnd = DateUtil.endOfDayMs(maxOf(customStartMs, customEndMs))
+
+        val base = state.notes.filter { n ->
             val matchFilter = when (filter) {
                 "TRASH" -> n.isDeleted
                 "ARCHIVED" -> !n.isDeleted && n.isArchived
@@ -58,41 +86,234 @@ fun NotebookScreen(
                 else -> !n.isDeleted && !n.isArchived
             }
             if (!matchFilter) return@filter false
+
+            val matchDate = when (dateFilter) {
+                "TODAY" -> n.updatedAtMs in DateUtil.startOfDayMs(now)..DateUtil.endOfDayMs(now)
+                "WEEK" -> n.updatedAtMs >= DateUtil.startOfDayMs(now - 6 * DateUtil.DAY_MS)
+                "MONTH" -> n.updatedAtMs in DateUtil.monthStartMs(curY, curM)..DateUtil.monthEndMs(curY, curM)
+                "CUSTOM" -> n.updatedAtMs in cStart..cEnd
+                else -> true
+            }
+            if (!matchDate) return@filter false
+
+            if (selectedCategory != "ALL" && !n.category.equals(selectedCategory, ignoreCase = true)) {
+                return@filter false
+            }
             if (q.isEmpty()) true
             else n.title.lowercase().contains(q) || n.content.lowercase().contains(q) || n.category.lowercase().contains(q)
+        }
+
+        when (sortBy) {
+            "OLDEST" -> base.sortedBy { it.updatedAtMs }
+            "TITLE_ASC" -> base.sortedBy { it.title.lowercase() }
+            "PINNED_FIRST" -> base.sortedWith(compareByDescending<NoteEntity> { it.isPinned }.thenByDescending { it.updatedAtMs })
+            else -> base.sortedByDescending { it.updatedAtMs }
         }
     }
 
     Scaffold(
+        containerColor = Color.Transparent,
         topBar = { NoteBookTopBar(title = s.notebookTitle, onBack = onBack) },
         floatingActionButton = {
-            FloatingActionButton(onClick = { editingNote = null; showNewEditor = true }, containerColor = Color(0xFF00695C)) {
+            FloatingActionButton(
+                onClick = { editingNote = null; showNewEditor = true },
+                containerColor = Color(0xFF00695C),
+                modifier = Modifier.testTag("note_add_fab")
+            ) {
                 Icon(Icons.Filled.Add, contentDescription = s.addNote, tint = Color.White)
             }
         }
     ) { pad ->
-        Column(Modifier.fillMaxSize().padding(pad).background(MaterialTheme.colorScheme.background)) {
-            OutlinedTextField(
-                value = query,
-                onValueChange = { query = it },
-                placeholder = { Text(s.search) },
-                leadingIcon = { Icon(Icons.Filled.Search, null) },
-                singleLine = true,
-                modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp)
-            )
-            LazyRow(contentPadding = PaddingValues(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                val chips = listOf(
-                    "ACTIVE" to if (isBn) "সব নোট" else "All",
-                    "PINNED" to if (isBn) "পিন করা" else "Pinned",
-                    "FAV" to if (isBn) "প্রিয়" else "Favorite",
-                    "ARCHIVED" to if (isBn) "আর্কাইভ" else "Archived",
-                    "TRASH" to if (isBn) "রিসাইকেল বিন" else "Trash"
-                )
-                items(chips) { (k, label) ->
-                    FilterChip(selected = filter == k, onClick = { filter = k }, label = { Text(label) })
+        Column(
+            Modifier
+                .fillMaxSize()
+                .padding(pad)
+                .background(Color.Transparent)
+        ) {
+            Column(
+                modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                // Search Bar inside GlassCard
+                GlassCard(modifier = Modifier.fillMaxWidth(), cornerRadius = 20.dp) {
+                    OutlinedTextField(
+                        value = query,
+                        onValueChange = { query = it },
+                        placeholder = { Text(if (isBn) "নোটের শিরোনাম, লেখা বা খাত খুঁজুন..." else "Search title, content, category...") },
+                        leadingIcon = { Icon(Icons.Filled.Search, contentDescription = s.search) },
+                        trailingIcon = {
+                            if (query.isNotEmpty()) {
+                                IconButton(
+                                    onClick = { query = "" },
+                                    modifier = Modifier.testTag("note_search_clear")
+                                ) {
+                                    Icon(Icons.Filled.Close, contentDescription = if (isBn) "মুছুন" else "Clear")
+                                }
+                            }
+                        },
+                        singleLine = true,
+                        shape = RoundedCornerShape(18.dp),
+                        colors = OutlinedTextFieldDefaults.colors(
+                            focusedBorderColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.7f),
+                            unfocusedBorderColor = Color.Transparent,
+                            focusedContainerColor = Color.Transparent,
+                            unfocusedContainerColor = Color.Transparent
+                        ),
+                        modifier = Modifier.fillMaxWidth().testTag("note_search_input")
+                    )
                 }
+
+                // Status Filter Chips
+                LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    val chips = listOf(
+                        "ACTIVE" to if (isBn) "সব নোট" else "All",
+                        "PINNED" to if (isBn) "পিন করা" else "Pinned",
+                        "FAV" to if (isBn) "প্রিয়" else "Favorite",
+                        "ARCHIVED" to if (isBn) "আর্কাইভ" else "Archived",
+                        "TRASH" to if (isBn) "রিসাইকেল বিন" else "Trash"
+                    )
+                    items(chips) { (k, label) ->
+                        FilterChip(
+                            selected = filter == k,
+                            onClick = { filter = k },
+                            label = { Text(label, maxLines = 1) },
+                            modifier = Modifier.testTag("note_status_${k.lowercase()}")
+                        )
+                    }
+                }
+
+                // Date Range Filter Chips
+                LazyRow(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    item {
+                        Icon(
+                            Icons.Filled.DateRange,
+                            contentDescription = if (isBn) "তারিখ সীমা" else "Date range",
+                            tint = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.size(18.dp)
+                        )
+                    }
+                    val dates = listOf(
+                        "ALL" to s.all,
+                        "TODAY" to if (isBn) "আজ" else "Today",
+                        "WEEK" to if (isBn) "৭ দিন" else "Week",
+                        "MONTH" to if (isBn) "এই মাস" else "This Month",
+                        "CUSTOM" to if (isBn) "কাস্টম" else "Custom"
+                    )
+                    items(dates) { (k, label) ->
+                        FilterChip(
+                            selected = dateFilter == k,
+                            onClick = {
+                                dateFilter = k
+                                if (k == "CUSTOM") showStartPicker = true
+                            },
+                            label = { Text(label, maxLines = 1) },
+                            modifier = Modifier.testTag("note_date_${k.lowercase()}")
+                        )
+                    }
+                }
+
+                if (dateFilter == "CUSTOM") {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        OutlinedButton(
+                            onClick = { showStartPicker = true },
+                            modifier = Modifier.weight(1f).heightIn(min = 48.dp).testTag("note_custom_start_btn"),
+                            shape = RoundedCornerShape(12.dp)
+                        ) {
+                            Text(
+                                "${if (isBn) "শুরু" else "From"}: ${DateUtil.formatDate(customStartMs, "dd MMM", state.settings.useBengaliDigits)}",
+                                maxLines = 1,
+                                style = MaterialTheme.typography.labelMedium
+                            )
+                        }
+                        OutlinedButton(
+                            onClick = { showEndPicker = true },
+                            modifier = Modifier.weight(1f).heightIn(min = 48.dp).testTag("note_custom_end_btn"),
+                            shape = RoundedCornerShape(12.dp)
+                        ) {
+                            Text(
+                                "${if (isBn) "শেষ" else "To"}: ${DateUtil.formatDate(customEndMs, "dd MMM", state.settings.useBengaliDigits)}",
+                                maxLines = 1,
+                                style = MaterialTheme.typography.labelMedium
+                            )
+                        }
+                    }
+                }
+
+                // Category Chips
+                if (availableCategories.isNotEmpty()) {
+                    LazyRow(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        item {
+                            Icon(
+                                Icons.Filled.FilterList,
+                                contentDescription = if (isBn) "খাত" else "Category",
+                                tint = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.size(18.dp)
+                            )
+                        }
+                        item {
+                            FilterChip(
+                                selected = selectedCategory == "ALL",
+                                onClick = { selectedCategory = "ALL" },
+                                label = { Text(if (isBn) "সব খাত" else "All Categories", maxLines = 1) },
+                                modifier = Modifier.testTag("note_cat_all")
+                            )
+                        }
+                        items(availableCategories) { cat ->
+                            FilterChip(
+                                selected = selectedCategory == cat,
+                                onClick = { selectedCategory = if (selectedCategory == cat) "ALL" else cat },
+                                label = { Text(cat, maxLines = 1) }
+                            )
+                        }
+                    }
+                }
+
+                // Sort Chips
+                LazyRow(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    item {
+                        Icon(
+                            Icons.Filled.SwapVert,
+                            contentDescription = if (isBn) "সাজান" else "Sort",
+                            tint = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.size(18.dp)
+                        )
+                    }
+                    val sorts = listOf(
+                        "NEWEST" to if (isBn) "নতুন আগে" else "Newest",
+                        "OLDEST" to if (isBn) "পুরোনো আগে" else "Oldest",
+                        "TITLE_ASC" to if (isBn) "শিরোনাম A-Z" else "Title A-Z",
+                        "PINNED_FIRST" to if (isBn) "পিন আগে" else "Pinned First"
+                    )
+                    items(sorts) { (k, label) ->
+                        FilterChip(
+                            selected = sortBy == k,
+                            onClick = { sortBy = k },
+                            label = { Text(label, maxLines = 1) },
+                            modifier = Modifier.testTag("note_sort_${k.lowercase()}")
+                        )
+                    }
+                }
+
+                // Count pill
+                Text(
+                    "${if (state.settings.useBengaliDigits) Money.toBengaliDigits(filtered.size.toString()) else filtered.size} ${if (isBn) "টি নোট পাওয়া গেছে" else "notes"}",
+                    style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.padding(horizontal = 4.dp)
+                )
             }
-            Spacer(Modifier.height(8.dp))
 
             if (filtered.isEmpty()) {
                 EmptyStateCard(
@@ -105,23 +326,31 @@ fun NotebookScreen(
                 )
             } else {
                 LazyColumn(
-                    contentPadding = PaddingValues(start = 16.dp, end = 16.dp, bottom = 92.dp),
+                    contentPadding = PaddingValues(start = 16.dp, end = 16.dp, bottom = 96.dp),
                     verticalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
                     items(filtered, key = { it.id }) { note ->
-                        Card(
-                            modifier = Modifier.fillMaxWidth().clickable {
-                                if (!note.isDeleted) { editingNote = note; showNewEditor = true }
-                            },
-                            shape = RoundedCornerShape(16.dp),
-                            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
+                        GlassCard(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clickable {
+                                    if (!note.isDeleted) { editingNote = note; showNewEditor = true }
+                                },
+                            cornerRadius = 20.dp
                         ) {
                             Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                                 Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                                    Text(note.title.ifBlank { "Untitled" }, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                    if (note.isPinned) Icon(Icons.Filled.PushPin, null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(16.dp))
-                                    if (note.isFavorite) Icon(Icons.Filled.Star, null, tint = GoldDeep, modifier = Modifier.size(16.dp))
-                                    if (note.isLocked) Icon(Icons.Filled.Lock, null, tint = fc.warning, modifier = Modifier.size(16.dp))
+                                    Text(
+                                        note.title.ifBlank { "Untitled" },
+                                        style = MaterialTheme.typography.titleMedium,
+                                        fontWeight = FontWeight.Bold,
+                                        modifier = Modifier.weight(1f),
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                    if (note.isPinned) Icon(Icons.Filled.PushPin, contentDescription = "Pinned", tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(16.dp))
+                                    if (note.isFavorite) Icon(Icons.Filled.Star, contentDescription = "Favorite", tint = GoldDeep, modifier = Modifier.size(16.dp))
+                                    if (note.isLocked) Icon(Icons.Filled.Lock, contentDescription = "Locked", tint = fc.warning, modifier = Modifier.size(16.dp))
                                 }
                                 Text(
                                     text = if (note.isLocked) "••••••••••••" else note.content,
@@ -130,17 +359,93 @@ fun NotebookScreen(
                                     maxLines = 2,
                                     overflow = TextOverflow.Ellipsis
                                 )
-                                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                                    Text("${note.category} • ${DateUtil.formatDate(note.updatedAtMs, state.settings.dateFormat, isBn)}", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                Row(
+                                    Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Text(
+                                        "${note.category} • ${DateUtil.formatDate(note.updatedAtMs, state.settings.dateFormat, state.settings.useBengaliDigits)}",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
                                     Row {
                                         if (note.isDeleted) {
-                                            TextButton(onClick = { scope.launch { vm.repo.restoreNote(note) } }) { Text(if (isBn) "পুনরুদ্ধার" else "Restore") }
-                                            IconButton(onClick = { scope.launch { vm.repo.deleteNotePermanently(note) } }) { Icon(Icons.Filled.DeleteForever, null, tint = fc.expense) }
+                                            TextButton(
+                                                onClick = {
+                                                    scope.launch {
+                                                        vm.repo.restoreNote(note)
+                                                        vm.showToast(if (isBn) "নোট পুনরুদ্ধার হয়েছে" else "Note restored", ToastType.SAVED)
+                                                    }
+                                                }
+                                            ) { Text(if (isBn) "পুনরুদ্ধার" else "Restore") }
+                                            IconButton(
+                                                onClick = {
+                                                    scope.launch {
+                                                        vm.repo.deleteNotePermanently(note)
+                                                        vm.showToast(if (isBn) "নোট স্থায়ীভাবে মুছে ফেলা হয়েছে" else "Note permanently deleted", ToastType.DELETED)
+                                                    }
+                                                }
+                                            ) { Icon(Icons.Filled.DeleteForever, contentDescription = "Delete permanently", tint = fc.expense) }
                                         } else {
-                                            IconButton(onClick = { scope.launch { vm.repo.updateNote(note.copy(isPinned = !note.isPinned)) } }) { Icon(Icons.Filled.PushPin, null, tint = if (note.isPinned) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(18.dp)) }
-                                            IconButton(onClick = { scope.launch { vm.repo.updateNote(note.copy(isFavorite = !note.isFavorite)) } }) { Icon(Icons.Filled.Star, null, tint = if (note.isFavorite) GoldDeep else MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(18.dp)) }
-                                            IconButton(onClick = { scope.launch { vm.repo.updateNote(note.copy(isArchived = !note.isArchived)) } }) { Icon(Icons.Filled.Archive, null, modifier = Modifier.size(18.dp)) }
-                                            IconButton(onClick = { scope.launch { vm.repo.trashNote(note) } }) { Icon(Icons.Filled.Delete, null, tint = fc.expense, modifier = Modifier.size(18.dp)) }
+                                            IconButton(
+                                                onClick = {
+                                                    scope.launch {
+                                                        vm.repo.updateNote(note.copy(isPinned = !note.isPinned))
+                                                        vm.showToast(
+                                                            if (!note.isPinned) (if (isBn) "নোট পিন করা হয়েছে" else "Note pinned")
+                                                            else (if (isBn) "পিন সরানো হয়েছে" else "Note unpinned"),
+                                                            ToastType.EDITED
+                                                        )
+                                                    }
+                                                }
+                                            ) {
+                                                Icon(
+                                                    Icons.Filled.PushPin,
+                                                    contentDescription = "Pin",
+                                                    tint = if (note.isPinned) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                                                    modifier = Modifier.size(18.dp)
+                                                )
+                                            }
+                                            IconButton(
+                                                onClick = {
+                                                    scope.launch {
+                                                        vm.repo.updateNote(note.copy(isFavorite = !note.isFavorite))
+                                                        vm.showToast(
+                                                            if (!note.isFavorite) (if (isBn) "প্রিয়তে যোগ হয়েছে" else "Added to favorites")
+                                                            else (if (isBn) "প্রিয় থেকে সরানো হয়েছে" else "Removed from favorites"),
+                                                            ToastType.EDITED
+                                                        )
+                                                    }
+                                                }
+                                            ) {
+                                                Icon(
+                                                    Icons.Filled.Star,
+                                                    contentDescription = "Favorite",
+                                                    tint = if (note.isFavorite) GoldDeep else MaterialTheme.colorScheme.onSurfaceVariant,
+                                                    modifier = Modifier.size(18.dp)
+                                                )
+                                            }
+                                            IconButton(
+                                                onClick = {
+                                                    scope.launch {
+                                                        vm.repo.updateNote(note.copy(isArchived = !note.isArchived))
+                                                        vm.showToast(
+                                                            if (!note.isArchived) (if (isBn) "নোট আর্কাইভ হয়েছে" else "Note archived")
+                                                            else (if (isBn) "আর্কাইভ থেকে ফিরিয়ে আনা হয়েছে" else "Note unarchived"),
+                                                            ToastType.EDITED
+                                                        )
+                                                    }
+                                                }
+                                            ) { Icon(Icons.Filled.Archive, contentDescription = "Archive", modifier = Modifier.size(18.dp)) }
+                                            IconButton(
+                                                onClick = {
+                                                    scope.launch {
+                                                        vm.repo.trashNote(note)
+                                                        vm.showToast(if (isBn) "নোট রিসাইকেল বিনে সরানো হয়েছে" else "Note moved to trash", ToastType.DELETED)
+                                                    }
+                                                }
+                                            ) { Icon(Icons.Filled.Delete, contentDescription = "Trash", tint = fc.expense, modifier = Modifier.size(18.dp)) }
                                         }
                                     }
                                 }
@@ -150,6 +455,21 @@ fun NotebookScreen(
                 }
             }
         }
+    }
+
+    if (showStartPicker) {
+        DatePickerDialogSimple(
+            initialMs = customStartMs,
+            onSelected = { customStartMs = it },
+            onDismiss = { showStartPicker = false }
+        )
+    }
+    if (showEndPicker) {
+        DatePickerDialogSimple(
+            initialMs = customEndMs,
+            onSelected = { customEndMs = it },
+            onDismiss = { showEndPicker = false }
+        )
     }
 
     if (showNewEditor) {
@@ -164,7 +484,7 @@ fun NotebookScreen(
                 scope.launch {
                     vm.storage.importAndCompressUri(uri)?.let {
                         vm.repo.addNoteAttachment(e.id, it.filePath, it.thumbnailPath)
-                        vm.showToast(if (isBn) "ছবি সংযুক্ত হয়েছে" else "Image attached")
+                        vm.showToast(if (isBn) "ছবি সংযুক্ত হয়েছে" else "Image attached", ToastType.SAVED)
                     }
                 }
             }
@@ -193,15 +513,26 @@ fun NotebookScreen(
                             AssistChip(onClick = { content += snippet }, label = { Text(lbl) })
                         }
                     }
-                    OutlinedTextField(value = content, onValueChange = { content = it }, label = { Text(s.description) }, minLines = 5, maxLines = 10, modifier = Modifier.fillMaxWidth())
-                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween, modifier = Modifier.fillMaxWidth()) {
+                    OutlinedTextField(
+                        value = content,
+                        onValueChange = { content = it },
+                        label = { Text(s.description) },
+                        minLines = 5,
+                        maxLines = 10,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
                         Row(verticalAlignment = Alignment.CenterVertically) {
                             Checkbox(checked = isLocked, onCheckedChange = { isLocked = it })
                             Text(if (isBn) "প্রাইভেট লক" else "Lock Note")
                         }
                         if (e != null) {
                             TextButton(onClick = { picker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)) }) {
-                                Icon(Icons.Filled.AttachFile, null, modifier = Modifier.size(16.dp))
+                                Icon(Icons.Filled.AttachFile, contentDescription = null, modifier = Modifier.size(16.dp))
                                 Text(s.attachPhoto)
                             }
                         }
@@ -211,14 +542,21 @@ fun NotebookScreen(
             confirmButton = {
                 Button(onClick = {
                     scope.launch {
-                        val obj = (e ?: NoteEntity(title = title.trim(), content = content)).copy(
+                        val now = System.currentTimeMillis()
+                        val obj = (e ?: NoteEntity(title = title.trim(), content = content, updatedAtMs = now)).copy(
                             title = title.trim().ifBlank { "Note" },
                             content = content,
                             category = category.trim().ifBlank { "Personal" },
-                            isLocked = isLocked
+                            isLocked = isLocked,
+                            updatedAtMs = now
                         )
-                        if (e == null) vm.repo.saveNote(obj) else vm.repo.updateNote(obj)
-                        vm.showToast(if (isBn) "নোট সংরক্ষিত হয়েছে" else "Note saved")
+                        if (e == null) {
+                            vm.repo.saveNote(obj)
+                            vm.showToast(if (isBn) "নোট সংরক্ষিত হয়েছে" else "Note saved", ToastType.SAVED)
+                        } else {
+                            vm.repo.updateNote(obj)
+                            vm.showToast(if (isBn) "নোট আপডেট হয়েছে" else "Note updated", ToastType.EDITED)
+                        }
                         showNewEditor = false
                     }
                 }) { Text(s.save) }

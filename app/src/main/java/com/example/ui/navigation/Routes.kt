@@ -21,7 +21,7 @@ object Routes {
 
     const val ADD_INCOME = "tx_editor/INCOME"
     const val ADD_EXPENSE = "tx_editor/EXPENSE"
-    const val EDIT_TX = "tx_editor/{type}?txId={txId}"
+    const val EDIT_TX = "tx_editor/{type}?txId={txId}&dateMs={dateMs}"
     const val TX_LIST_INCOME = "tx_list/INCOME"
     const val TX_LIST_EXPENSE = "tx_list/EXPENSE"
     const val TX_DETAIL = "tx_detail/{txId}"
@@ -32,6 +32,7 @@ object Routes {
     const val LOANS = "loans"
     const val SAVINGS = "savings"
     const val BUDGETS = "budgets"
+    const val CATEGORIES = "categories"
     const val YEARLY_REPORT = "yearly_report"
     const val CURRENCY = "currency"
     const val CALENDAR = "calendar"
@@ -41,8 +42,9 @@ object Routes {
     const val REMINDERS = "reminders"
     const val BACKUP = "backup"
     const val LEGAL_INFO = "legal_info"
+    const val APP_RULES = "app_rules"
 
-    fun editTx(type: String, txId: Long = 0L) = "tx_editor/$type?txId=$txId"
+    fun editTx(type: String, txId: Long = 0L, dateMs: Long = 0L) = "tx_editor/$type?txId=$txId&dateMs=$dateMs"
     fun txDetail(txId: Long) = "tx_detail/$txId"
 }
 
