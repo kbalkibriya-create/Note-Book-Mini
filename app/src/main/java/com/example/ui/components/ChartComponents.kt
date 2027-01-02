@@ -1,16 +1,22 @@
 package com.example.ui.components
 
 import android.graphics.Color as AndroidColor
+import android.graphics.drawable.GradientDrawable
 import android.widget.TextView
-import androidx.compose.foundation.background
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.BarChart
+import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.toArgb
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import com.example.core.DateUtil
@@ -18,6 +24,7 @@ import com.example.core.Money
 import com.example.domain.CategoryBreakdown
 import com.example.domain.MonthlySummary
 import com.example.ui.i18n.LocalStrings
+import com.example.ui.theme.GoldAccent
 import com.example.ui.theme.LocalFinanceColors
 import com.github.mikephil.charting.charts.BarChart
 import com.github.mikephil.charting.charts.LineChart
@@ -44,11 +51,9 @@ import kotlin.math.abs
 import kotlin.math.pow
 
 /**
- * Interactive MPAndroidChart grouped BarChart for Monthly Income vs Expense.
- * Supports tap highlight tooltips, pinch-zoom, compact K/M axis formatting,
- * optional bar value labels, and smooth animations.
- * Note: MPAndroidChart consumes Float strictly for visual bar pixel heights; all
- * underlying accounting math remains exact Long minor units.
+ * Modern interactive MPAndroidChart grouped BarChart for Monthly Income vs Expense.
+ * Uses dashed horizontal gridlines, theme-synced colors, rounded pill marker tooltip,
+ * and live real-time dataset refresh whenever transactions change.
  */
 @Composable
 fun MonthlyIncomeExpenseBarChart(
@@ -63,9 +68,10 @@ fun MonthlyIncomeExpenseBarChart(
     val fc = LocalFinanceColors.current
     val onSurface = MaterialTheme.colorScheme.onSurface.toArgb()
     val muted = MaterialTheme.colorScheme.onSurfaceVariant.toArgb()
-    val grid = MaterialTheme.colorScheme.outline.copy(alpha = 0.35f).toArgb()
+    val grid = MaterialTheme.colorScheme.outline.copy(alpha = 0.28f).toArgb()
     val incomeColor = fc.income.toArgb()
     val expenseColor = fc.expense.toArgb()
+    val goldBorder = GoldAccent.toArgb()
 
     val hasAny = months.any { it.incomeMinor > 0L || it.expenseMinor > 0L }
     if (!hasAny) {
@@ -80,7 +86,7 @@ fun MonthlyIncomeExpenseBarChart(
     AndroidView(
         modifier = modifier
             .fillMaxWidth()
-            .height(245.dp),
+            .height(250.dp),
         factory = { ctx ->
             BarChart(ctx).apply {
                 description.isEnabled = false
@@ -90,29 +96,33 @@ fun MonthlyIncomeExpenseBarChart(
                 setPinchZoom(false)
                 isDoubleTapToZoomEnabled = false
                 setScaleEnabled(true)
-                extraBottomOffset = 6f
-                extraTopOffset = 8f
+                extraBottomOffset = 8f
+                extraTopOffset = 10f
                 legend.apply {
                     isEnabled = true
                     verticalAlignment = Legend.LegendVerticalAlignment.TOP
                     horizontalAlignment = Legend.LegendHorizontalAlignment.RIGHT
                     form = Legend.LegendForm.CIRCLE
+                    formSize = 8.5f
+                    xEntrySpace = 14f
                     textSize = 11f
                 }
                 xAxis.apply {
                     position = XAxis.XAxisPosition.BOTTOM
                     setDrawGridLines(false)
+                    setDrawAxisLine(false)
                     granularity = 1f
                     setCenterAxisLabels(true)
-                    textSize = 10f
+                    textSize = 10.5f
                 }
                 axisRight.isEnabled = false
                 axisLeft.apply {
                     axisMinimum = 0f
                     setDrawAxisLine(false)
+                    enableGridDashedLine(10f, 8f, 0f)
                     textSize = 10f
                 }
-                animateY(650)
+                animateY(550)
             }
         },
         update = { chart ->
@@ -132,6 +142,8 @@ fun MonthlyIncomeExpenseBarChart(
 
             val incSet = BarDataSet(incEntries, incLabel).apply {
                 color = incomeColor
+                highLightColor = goldBorder
+                highLightAlpha = 90
                 setDrawValues(showValues)
                 valueTextColor = incomeColor
                 valueTextSize = 8.5f
@@ -139,15 +151,17 @@ fun MonthlyIncomeExpenseBarChart(
             }
             val expSet = BarDataSet(expEntries, expLabel).apply {
                 color = expenseColor
+                highLightColor = goldBorder
+                highLightAlpha = 90
                 setDrawValues(showValues)
                 valueTextColor = expenseColor
                 valueTextSize = 8.5f
                 valueFormatter = compactFormatter
             }
 
-            val groupSpace = 0.24f
-            val barSpace = 0.04f
-            val barWidth = 0.34f
+            val groupSpace = 0.26f
+            val barSpace = 0.05f
+            val barWidth = 0.32f
             val data = BarData(incSet, expSet).apply {
                 this.barWidth = barWidth
             }
@@ -156,12 +170,15 @@ fun MonthlyIncomeExpenseBarChart(
             chart.xAxis.axisMaximum = months.size.toFloat()
             chart.groupBars(0f, groupSpace, barSpace)
             chart.setFitBars(true)
-            chart.marker = SimpleValueMarker(
+            chart.marker = PillValueMarker(
                 context = chart.context,
                 unit = currencySymbol,
                 bgColor = fc.navyDeep.toArgb(),
+                borderColor = goldBorder,
                 useBengaliDigits = useBengaliDigits
             )
+            chart.data?.notifyDataChanged()
+            chart.notifyDataSetChanged()
             chart.invalidate()
         }
     )
@@ -183,10 +200,11 @@ fun SingleMonthIncomeExpenseBarChart(
     val fc = LocalFinanceColors.current
     val onSurface = MaterialTheme.colorScheme.onSurface.toArgb()
     val muted = MaterialTheme.colorScheme.onSurfaceVariant.toArgb()
-    val grid = MaterialTheme.colorScheme.outline.copy(alpha = 0.35f).toArgb()
+    val grid = MaterialTheme.colorScheme.outline.copy(alpha = 0.28f).toArgb()
     val incomeColor = fc.income.toArgb()
     val expenseColor = fc.expense.toArgb()
     val netColor = MaterialTheme.colorScheme.primary.toArgb()
+    val goldBorder = GoldAccent.toArgb()
 
     if (incomeMinor <= 0L && expenseMinor <= 0L) {
         EmptyChartPlaceholder(modifier = modifier.height(210.dp))
@@ -201,7 +219,7 @@ fun SingleMonthIncomeExpenseBarChart(
     AndroidView(
         modifier = modifier
             .fillMaxWidth()
-            .height(230.dp),
+            .height(235.dp),
         factory = { ctx ->
             BarChart(ctx).apply {
                 description.isEnabled = false
@@ -211,11 +229,12 @@ fun SingleMonthIncomeExpenseBarChart(
                 setPinchZoom(false)
                 setScaleEnabled(false)
                 legend.isEnabled = false
-                extraTopOffset = 10f
+                extraTopOffset = 12f
                 extraBottomOffset = 6f
                 xAxis.apply {
                     position = XAxis.XAxisPosition.BOTTOM
                     setDrawGridLines(false)
+                    setDrawAxisLine(false)
                     granularity = 1f
                     textSize = 11f
                 }
@@ -223,9 +242,10 @@ fun SingleMonthIncomeExpenseBarChart(
                 axisLeft.apply {
                     axisMinimum = 0f
                     setDrawAxisLine(false)
+                    enableGridDashedLine(10f, 8f, 0f)
                     textSize = 10f
                 }
-                animateY(650)
+                animateY(550)
             }
         },
         update = { chart ->
@@ -243,26 +263,30 @@ fun SingleMonthIncomeExpenseBarChart(
             )
             val set = BarDataSet(entries, "").apply {
                 colors = listOf(incomeColor, expenseColor, netColor)
+                highLightColor = goldBorder
                 setDrawValues(true)
                 valueTextColor = onSurface
                 valueTextSize = 10.5f
                 valueFormatter = compactFormatter
             }
-            chart.data = BarData(set).apply { barWidth = 0.56f }
+            chart.data = BarData(set).apply { barWidth = 0.52f }
             chart.setFitBars(true)
-            chart.marker = SimpleValueMarker(
+            chart.marker = PillValueMarker(
                 context = chart.context,
                 unit = currencySymbol,
                 bgColor = fc.navyDeep.toArgb(),
+                borderColor = goldBorder,
                 useBengaliDigits = useBengaliDigits
             )
+            chart.data?.notifyDataChanged()
+            chart.notifyDataSetChanged()
             chart.invalidate()
         }
     )
 }
 
 /**
- * Interactive MPAndroidChart LineChart for Monthly Income or Balance trend.
+ * Modern glossy Cubic-Bezier LineChart with vertical gradient fill and hollow glowing dots.
  */
 @Composable
 fun TrendLineChart(
@@ -270,28 +294,31 @@ fun TrendLineChart(
     currencySymbol: String,
     decimals: Int,
     plotIncome: Boolean = true,
+    useBengaliDigits: Boolean = false,
     modifier: Modifier = Modifier
 ) {
     val strings = LocalStrings.current
     val fc = LocalFinanceColors.current
     val muted = MaterialTheme.colorScheme.onSurfaceVariant.toArgb()
-    val grid = MaterialTheme.colorScheme.outline.copy(alpha = 0.35f).toArgb()
+    val grid = MaterialTheme.colorScheme.outline.copy(alpha = 0.28f).toArgb()
+    val surfaceColor = MaterialTheme.colorScheme.surface.toArgb()
     val lineColor = if (plotIncome) fc.income.toArgb() else fc.gold.toArgb()
-    val fillColor = if (plotIncome) fc.income.copy(alpha = 0.2f).toArgb() else fc.gold.copy(alpha = 0.22f).toArgb()
+    val fillTop = if (plotIncome) fc.income.copy(alpha = 0.42f).toArgb() else fc.gold.copy(alpha = 0.44f).toArgb()
+    val goldBorder = GoldAccent.toArgb()
 
     val hasAny = months.any { if (plotIncome) it.incomeMinor > 0L else it.closingBalanceMinor != 0L }
     if (!hasAny) {
-        EmptyChartPlaceholder(modifier = modifier.height(190.dp))
+        EmptyChartPlaceholder(modifier = modifier.height(195.dp))
         return
     }
     val divisor = 10.0.pow(decimals.coerceIn(0, 6))
     val labels = months.map { DateUtil.shortMonthName(it.month, strings.isBn) }
-    val compactFormatter = CompactAxisFormatter(false)
+    val compactFormatter = CompactAxisFormatter(useBengaliDigits)
 
     AndroidView(
         modifier = modifier
             .fillMaxWidth()
-            .height(200.dp),
+            .height(215.dp),
         factory = { ctx ->
             LineChart(ctx).apply {
                 description.isEnabled = false
@@ -300,17 +327,21 @@ fun TrendLineChart(
                 setPinchZoom(false)
                 legend.isEnabled = false
                 axisRight.isEnabled = false
+                extraTopOffset = 10f
+                extraBottomOffset = 6f
                 xAxis.apply {
                     position = XAxis.XAxisPosition.BOTTOM
                     setDrawGridLines(false)
+                    setDrawAxisLine(false)
                     granularity = 1f
-                    textSize = 10f
+                    textSize = 10.5f
                 }
                 axisLeft.apply {
                     setDrawAxisLine(false)
+                    enableGridDashedLine(10f, 8f, 0f)
                     textSize = 10f
                 }
-                animateX(600)
+                animateX(550)
             }
         },
         update = { chart ->
@@ -325,25 +356,41 @@ fun TrendLineChart(
             }
             val set = LineDataSet(entries, "").apply {
                 color = lineColor
-                lineWidth = 2.6f
+                lineWidth = 3.0f
                 setCircleColor(lineColor)
-                circleRadius = 4f
+                circleRadius = 5f
+                circleHoleRadius = 2.6f
+                circleHoleColor = surfaceColor
                 setDrawCircleHole(true)
                 mode = LineDataSet.Mode.CUBIC_BEZIER
+                cubicIntensity = 0.22f
                 setDrawFilled(true)
-                this.fillColor = fillColor
+                fillDrawable = GradientDrawable(
+                    GradientDrawable.Orientation.TOP_BOTTOM,
+                    intArrayOf(fillTop, AndroidColor.TRANSPARENT)
+                )
+                highLightColor = goldBorder
+                highlightLineWidth = 1.4f
+                enableDashedHighlightLine(8f, 6f, 0f)
                 setDrawValues(false)
             }
             chart.data = LineData(set)
-            chart.marker = SimpleValueMarker(chart.context, currencySymbol, fc.navyDeep.toArgb())
+            chart.marker = PillValueMarker(
+                context = chart.context,
+                unit = currencySymbol,
+                bgColor = fc.navyDeep.toArgb(),
+                borderColor = goldBorder,
+                useBengaliDigits = useBengaliDigits
+            )
+            chart.data?.notifyDataChanged()
+            chart.notifyDataSetChanged()
             chart.invalidate()
         }
     )
 }
 
 /**
- * Interactive MPAndroidChart Donut PieChart for Category-wise Expense / Income breakdown.
- * Supports tap slice highlight with percent labels and optional selection callback.
+ * Sleek interactive MPAndroidChart Donut PieChart for Category-wise Expense / Income breakdown.
  */
 @Composable
 fun CategoryPieChart(
@@ -358,6 +405,7 @@ fun CategoryPieChart(
     val fc = LocalFinanceColors.current
     val onSurface = MaterialTheme.colorScheme.onSurface.toArgb()
     val surface = MaterialTheme.colorScheme.surface.toArgb()
+    val goldBorder = GoldAccent.toArgb()
     val totalMinor = items.fold(0L) { acc, c -> Money.safeAdd(acc, c.amountMinor) }
 
     if (items.isEmpty() || totalMinor <= 0L) {
@@ -370,17 +418,18 @@ fun CategoryPieChart(
     AndroidView(
         modifier = modifier
             .fillMaxWidth()
-            .height(260.dp),
+            .height(265.dp),
         factory = { ctx ->
             PieChart(ctx).apply {
                 description.isEnabled = false
                 isDrawHoleEnabled = true
-                holeRadius = 54f
-                transparentCircleRadius = 60f
+                holeRadius = 58f
+                transparentCircleRadius = 64f
+                setTransparentCircleAlpha(85)
                 setUsePercentValues(true)
                 setDrawEntryLabels(false)
-                setCenterTextSize(12f)
-                setExtraOffsets(8f, 6f, 8f, 8f)
+                setCenterTextSize(12.5f)
+                setExtraOffsets(8f, 8f, 8f, 8f)
                 legend.apply {
                     isEnabled = true
                     isWordWrapEnabled = true
@@ -388,13 +437,17 @@ fun CategoryPieChart(
                     horizontalAlignment = Legend.LegendHorizontalAlignment.CENTER
                     orientation = Legend.LegendOrientation.HORIZONTAL
                     form = Legend.LegendForm.CIRCLE
+                    formSize = 8.5f
+                    xEntrySpace = 10f
+                    yEntrySpace = 4f
                     textSize = 11f
                 }
-                animateY(650)
+                animateY(600)
             }
         },
         update = { chart ->
             chart.setHoleColor(surface)
+            chart.setTransparentCircleColor(onSurface)
             chart.setCenterTextColor(onSurface)
             chart.legend.textColor = onSurface
             chart.centerText = "$centerLabel\n${Money.format(totalMinor, currencySymbol, decimals, useBengaliDigits)}"
@@ -403,8 +456,8 @@ fun CategoryPieChart(
             val colors = topItems.map { it.colorHex.toInt() }
             val set = PieDataSet(entries, "").apply {
                 this.colors = colors
-                sliceSpace = 2.5f
-                selectionShift = 7f
+                sliceSpace = 3f
+                selectionShift = 8f
                 setDrawValues(true)
                 valueTextColor = AndroidColor.WHITE
                 valueTextSize = 10f
@@ -419,21 +472,22 @@ fun CategoryPieChart(
             chart.data = PieData(set)
             chart.setOnChartValueSelectedListener(object : OnChartValueSelectedListener {
                 override fun onValueSelected(e: Entry?, h: Highlight?) {
-                    val item = e?.data as? CategoryBreakdown
-                    onSliceSelected?.invoke(item)
+                    onSliceSelected?.invoke(e?.data as? CategoryBreakdown)
                 }
-
                 override fun onNothingSelected() {
                     onSliceSelected?.invoke(null)
                 }
             })
-            chart.marker = SimpleValueMarker(
+            chart.marker = PillValueMarker(
                 context = chart.context,
                 unit = currencySymbol,
                 bgColor = fc.navyDeep.toArgb(),
+                borderColor = goldBorder,
                 isPercent = true,
                 useBengaliDigits = useBengaliDigits
             )
+            chart.data?.notifyDataChanged()
+            chart.notifyDataSetChanged()
             chart.invalidate()
         }
     )
@@ -451,10 +505,11 @@ private class CompactAxisFormatter(private val useBengaliDigits: Boolean) : Valu
     }
 }
 
-private class SimpleValueMarker(
+private class PillValueMarker(
     context: android.content.Context,
     private val unit: String,
     bgColor: Int,
+    borderColor: Int,
     private val isPercent: Boolean = false,
     private val useBengaliDigits: Boolean = false
 ) : MarkerView(context, android.R.layout.simple_list_item_1) {
@@ -462,9 +517,14 @@ private class SimpleValueMarker(
 
     init {
         tv.setTextColor(AndroidColor.WHITE)
-        tv.setBackgroundColor(bgColor)
-        tv.setPadding(22, 10, 22, 10)
-        tv.textSize = 11f
+        tv.background = GradientDrawable().apply {
+            shape = GradientDrawable.RECTANGLE
+            cornerRadius = 28f
+            setColor(bgColor)
+            setStroke(2, borderColor)
+        }
+        tv.setPadding(26, 12, 26, 12)
+        tv.textSize = 11.5f
     }
 
     override fun refreshContent(e: Entry?, highlight: Highlight?) {
@@ -481,22 +541,36 @@ private class SimpleValueMarker(
         super.refreshContent(e, highlight)
     }
 
-    override fun getOffset(): MPPointF = MPPointF(-(width / 2f), -height.toFloat() - 10f)
+    override fun getOffset(): MPPointF = MPPointF(-(width / 2f), -height.toFloat() - 12f)
 }
 
 @Composable
 private fun EmptyChartPlaceholder(modifier: Modifier = Modifier) {
     val strings = LocalStrings.current
-    Box(
-        modifier = modifier
-            .fillMaxWidth()
-            .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f), RoundedCornerShape(14.dp)),
-        contentAlignment = Alignment.Center
+    Surface(
+        modifier = modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(18.dp),
+        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.35f),
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.25f))
     ) {
-        Text(
-            text = strings.noChartData,
-            style = MaterialTheme.typography.bodyMedium,
-            color = MaterialTheme.colorScheme.onSurfaceVariant
-        )
+        Column(
+            modifier = Modifier.fillMaxSize().padding(16.dp),
+            verticalArrangement = Arrangement.Center,
+            horizontalAlignment = Alignment.CenterHorizontally
+        ) {
+            Icon(
+                Icons.Filled.BarChart,
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.primary.copy(alpha = 0.55f),
+                modifier = Modifier.size(34.dp)
+            )
+            Spacer(Modifier.height(6.dp))
+            Text(
+                text = strings.noChartData,
+                style = MaterialTheme.typography.bodyMedium,
+                fontWeight = FontWeight.Medium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+        }
     }
 }

@@ -204,7 +204,12 @@ class MainActivity : FragmentActivity() {
                                                     expenseInitialFilter = filterKey
                                                     navigateTo(Routes.TX_LIST_EXPENSE)
                                                 },
-                                                onDeleteTx = { txId -> viewModel.deleteTransaction(txId) }
+                                                onDeleteTx = { txId -> viewModel.deleteTransaction(txId) },
+                                                onCopied = { msg -> viewModel.showToast(msg, ToastType.SAVED) },
+                                                computeBudgetSpent = { b ->
+                                                    val (cy, cm) = com.example.core.DateUtil.currentYearMonth()
+                                                    viewModel.computeBudgetSpentMinor(b, cy, cm, state)
+                                                }
                                             )
                                         }
                                         composable(Routes.BAKI) {

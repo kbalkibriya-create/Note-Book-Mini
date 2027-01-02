@@ -107,6 +107,8 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
     private val _toast = MutableStateFlow<ToastBanner?>(null)
     private val _recurringRules = MutableStateFlow<List<com.example.core.RecurringExpenseRule>>(emptyList())
     val recurringRules: StateFlow<List<com.example.core.RecurringExpenseRule>> = _recurringRules.asStateFlow()
+    private val _bakiProducts = MutableStateFlow<Map<Long, List<com.example.core.BakiProductItem>>>(emptyMap())
+    val bakiProducts: StateFlow<Map<Long, List<com.example.core.BakiProductItem>>> = _bakiProducts.asStateFlow()
     private var lockCheckedOnLaunch = false
     private val alertedBudgets = mutableMapOf<String, Int>() // key: yearMonth:scope -> highest alerted level (1=warn, 2=exceeded)
 
@@ -259,6 +261,10 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                 }
                 // Automatically generate due recurring monthly expenses (house rent, bills, custom) for current month
                 loadAndRunRecurringExpenses(silentWhenZero = true)
+                // Ensure unique offline virtual card details exist (card number, CVV, expiry)
+                settingsRepo.ensureVirtualCardDetails()
+                // Load itemized products attached to Baki Khata entries
+                _bakiProducts.value = repo.getBakiProductsMap()
             }
         }
         // Automatically watch monthly budget usage and trigger warning notifications
@@ -281,13 +287,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
 
         for (b in monthBudgets) {
             if (b.limitMinor <= 0L) continue
-            val spent = when (b.scopeKey) {
-                "OVERALL" -> summary.expenseMinor
-                "RENT" -> summary.rentPaidMinor
-                "BILLS" -> summary.billsPaidMinor
-                "GROCERY" -> summary.marketExpenseMinor
-                else -> summary.expenseByCategory.firstOrNull { it.categoryName.equals(b.displayName, true) }?.amountMinor ?: 0L
-            }
+            val spent = computeBudgetSpentMinor(b, cy, cm, st, summary)
             val pct = ((spent.toDouble() / b.limitMinor.toDouble()) * 100.0).toInt()
             val key = "${b.yearMonth}:${b.scopeKey}"
             val prevLevel = alertedBudgets[key] ?: 0
@@ -316,12 +316,112 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    /**
+     * Exact minor-unit spent calculation for any BudgetEntity scope:
+     * OVERALL, RENT, BILLS, GROCERY, or per-category CAT:<categoryId>.
+     */
+    fun computeBudgetSpentMinor(
+        budget: BudgetEntity,
+        year: Int,
+        month: Int,
+        st: AppUiState = uiState.value,
+        cachedSummary: MonthlySummary? = null
+    ): Long {
+        val summary = cachedSummary ?: monthlySummary(year, month)
+        return when {
+            budget.scopeKey == "OVERALL" -> summary.expenseMinor
+            budget.scopeKey == "RENT" -> summary.rentPaidMinor
+            budget.scopeKey == "BILLS" -> summary.billsPaidMinor
+            budget.scopeKey == "GROCERY" -> summary.marketExpenseMinor
+            budget.scopeKey.startsWith("CAT:") || budget.categoryId != null -> {
+                val catId = budget.categoryId ?: budget.scopeKey.removePrefix("CAT:").toLongOrNull()
+                val cat = st.expenseCategories.firstOrNull { it.id == catId }
+                val start = DateUtil.monthStartMs(year, month)
+                val end = DateUtil.monthEndMs(year, month)
+                st.transactions.filter { tx ->
+                    tx.type == TxType.EXPENSE && tx.dateMs in start..end && (
+                        (catId != null && tx.categoryId == catId) ||
+                            tx.categoryNameSnapshot.equals(budget.displayName, true) ||
+                            (cat != null && (
+                                tx.categoryNameSnapshot.equals(cat.nameEn, true) ||
+                                    tx.categoryNameSnapshot.equals(cat.nameBn, true)
+                                ))
+                        )
+                }.fold(0L) { acc, tx ->
+                    val b = AccountingEngine.resolveBaseMinor(tx, st.settings.baseCurrency, st.currenciesByCode)
+                    if (b != null) com.example.core.Money.safeAdd(acc, b) else acc
+                }
+            }
+            else -> summary.expenseByCategory.firstOrNull { it.categoryName.equals(budget.displayName, true) }?.amountMinor ?: 0L
+        }
+    }
+
     fun recheckBudgetAlerts(yearMonth: String, scopeKey: String) {
         alertedBudgets.remove("$yearMonth:$scopeKey")
         viewModelScope.launch {
             // Brief delay lets Room flow emit the updated budget
             kotlinx.coroutines.delay(180)
             checkBudgetThresholds(uiState.value)
+        }
+    }
+
+    // --- Baki Khata Itemized Products CRUD ---
+    fun loadBakiProducts() {
+        viewModelScope.launch {
+            _bakiProducts.value = repo.getBakiProductsMap()
+        }
+    }
+
+    fun saveProductsForLoan(loanId: Long, items: List<com.example.core.BakiProductItem>) {
+        viewModelScope.launch {
+            val map = repo.getBakiProductsMap().toMutableMap()
+            if (items.isEmpty()) map.remove(loanId) else map[loanId] = items
+            repo.saveBakiProductsMap(map)
+            _bakiProducts.value = map
+        }
+    }
+
+    fun addProductToExistingLoan(loan: LoanEntity, item: com.example.core.BakiProductItem) {
+        viewModelScope.launch {
+            val isBn = settingsRepo.settingsFlow.first().language == "bn"
+            val map = repo.getBakiProductsMap().toMutableMap()
+            val updatedList = (map[loan.id].orEmpty()) + item
+            map[loan.id] = updatedList
+            repo.saveBakiProductsMap(map)
+            _bakiProducts.value = map
+            val newPrincipal = com.example.core.Money.safeAdd(loan.principalMinor, item.totalMinor)
+            repo.updateLoan(
+                loan.copy(
+                    principalMinor = newPrincipal,
+                    isSettled = loan.settledMinor >= newPrincipal
+                )
+            )
+            showToast(
+                if (isBn) "\"${item.productName}\" বাকি তালিকায় যোগ হয়েছে" else "Added \"${item.productName}\" to due ledger",
+                ToastType.SAVED
+            )
+        }
+    }
+
+    fun deleteProductFromLoan(loan: LoanEntity, productId: Long) {
+        viewModelScope.launch {
+            val isBn = settingsRepo.settingsFlow.first().language == "bn"
+            val map = repo.getBakiProductsMap().toMutableMap()
+            val cur = map[loan.id].orEmpty()
+            val removed = cur.firstOrNull { it.id == productId } ?: return@launch
+            val next = cur.filterNot { it.id == productId }
+            if (next.isEmpty()) map.remove(loan.id) else map[loan.id] = next
+            repo.saveBakiProductsMap(map)
+            _bakiProducts.value = map
+            val newPrincipal = com.example.core.Money.safeSubtract(loan.principalMinor, removed.totalMinor)
+                .coerceAtLeast(loan.settledMinor)
+            repo.updateLoan(
+                loan.copy(
+                    principalMinor = newPrincipal,
+                    isSettled = loan.settledMinor >= newPrincipal
+                )
+            )
+            showToast(if (isBn) "পণ্য মুছে ফেলা হয়েছে" else "Product removed", ToastType.DELETED)
         }
     }
 

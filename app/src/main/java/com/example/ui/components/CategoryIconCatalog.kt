@@ -73,4 +73,24 @@ object CategoryIconCatalog {
             "trending_up" -> Icons.Filled.TrendingUp
             else -> Icons.Filled.Category
         }
+
+    fun gradientPairFor(colorHex: Long): Pair<androidx.compose.ui.graphics.Color, androidx.compose.ui.graphics.Color> {
+        val base = androidx.compose.ui.graphics.Color(colorHex)
+        val top = androidx.compose.ui.graphics.Color(
+            red = (base.red + (1f - base.red) * 0.32f).coerceIn(0f, 1f),
+            green = (base.green + (1f - base.green) * 0.32f).coerceIn(0f, 1f),
+            blue = (base.blue + (1f - base.blue) * 0.32f).coerceIn(0f, 1f),
+            alpha = 1f
+        )
+        val bottom = androidx.compose.ui.graphics.Color(
+            red = (base.red * 0.78f).coerceIn(0f, 1f),
+            green = (base.green * 0.78f).coerceIn(0f, 1f),
+            blue = (base.blue * 0.78f).coerceIn(0f, 1f),
+            alpha = 1f
+        )
+        return top to bottom
+    }
+
+    fun labelFor(key: String, isBn: Boolean): String =
+        all.firstOrNull { it.key == key }?.let { if (isBn) it.labelBn else it.labelEn } ?: if (isBn) "অন্যান্য" else "Other"
 }

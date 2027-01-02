@@ -61,6 +61,8 @@ fun HomeDashboardScreen(
     onToggleCardStyle: () -> Unit = {},
     onOpenExpenseMonth: (String) -> Unit = { onNavigate(Routes.TX_LIST_EXPENSE) },
     onDeleteTx: ((Long) -> Unit)? = null,
+    onCopied: (String) -> Unit = {},
+    computeBudgetSpent: ((com.example.data.db.BudgetEntity) -> Long)? = null,
     modifier: Modifier = Modifier
 ) {
     val s = LocalStrings.current
@@ -135,42 +137,38 @@ fun HomeDashboardScreen(
         label = "themeRot"
     )
 
-    LazyColumn(
+    val headerBg by animateColorAsState(
+        targetValue = when (settings.themeMode) {
+            AppThemeMode.LIGHT -> Color.White.copy(alpha = 0.78f)
+            AppThemeMode.DARK -> Color(0xFF0A1730).copy(alpha = 0.80f)
+            AppThemeMode.AMOLED -> Color(0xFF05080F).copy(alpha = 0.88f)
+        },
+        animationSpec = tween(280),
+        label = "homeHeaderBg"
+    )
+    val headerDivider = if (isDark) Color.White.copy(alpha = 0.12f) else MaterialTheme.colorScheme.primary.copy(alpha = 0.12f)
+
+    // Root Column keeps the Frosted Glass Header FIXED while LazyColumn scrolls beneath it!
+    Column(
         modifier = modifier
             .fillMaxSize()
-            .background(Color.Transparent),
-        contentPadding = PaddingValues(bottom = 114.dp),
-        verticalArrangement = Arrangement.spacedBy(14.dp)
+            .background(Color.Transparent)
     ) {
-        // 1. iOS Glass Header (Search, Theme Toggle, Reminders — NO Settings icon here; Settings lives strictly in bottom dock)
-        item {
-            Column(
+        // 1. FIXED Pinned iOS Glass Header with ShiningAppLogo (visible on ALL themes)
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .background(headerBg)
+                .statusBarsPadding()
+        ) {
+            Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .statusBarsPadding()
-                    .padding(start = 16.dp, end = 16.dp, top = 12.dp),
-                verticalArrangement = Arrangement.spacedBy(14.dp)
+                    .padding(horizontal = 16.dp, vertical = 10.dp),
+                verticalAlignment = Alignment.CenterVertically
             ) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Box(
-                        modifier = Modifier
-                            .size(50.dp)
-                            .background(Color.White.copy(alpha = if (isDark) 0.16f else 0.72f), RoundedCornerShape(16.dp))
-                            .border(1.3.dp, GoldAccent.copy(alpha = 0.78f), RoundedCornerShape(16.dp)),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Image(
-                            painter = painterResource(R.drawable.logo_notebook_mini),
-                            contentDescription = "NoteBook Mini Logo",
-                            modifier = Modifier
-                                .size(42.dp)
-                                .clip(RoundedCornerShape(12.dp))
-                        )
-                    }
-                    Spacer(Modifier.width(12.dp))
+                ShiningAppLogo(size = 48.dp, cornerRadius = 15.dp)
+                Spacer(Modifier.width(12.dp))
                     Column(modifier = Modifier.weight(1f)) {
                         Row(
                             verticalAlignment = Alignment.CenterVertically,
@@ -222,17 +220,28 @@ fun HomeDashboardScreen(
                         iconRotation = themeRot,
                         onClick = onCycleTheme
                     )
-                    Spacer(Modifier.width(6.dp))
-                    GlassIconPill(
-                        icon = Icons.Outlined.Notifications,
-                        contentDescription = s.remindersTitle,
-                        tint = if (isDark) GoldLight else GoldDeep,
-                        tag = "dashboard_reminders_btn",
-                        onClick = { onNavigate(Routes.REMINDERS) }
-                    )
-                }
+                Spacer(Modifier.width(6.dp))
+                GlassIconPill(
+                    icon = Icons.Outlined.Notifications,
+                    contentDescription = s.remindersTitle,
+                    tint = if (isDark) GoldLight else GoldDeep,
+                    tag = "dashboard_reminders_btn",
+                    onClick = { onNavigate(Routes.REMINDERS) }
+                )
+            }
+            HorizontalDivider(thickness = 0.8.dp, color = headerDivider)
+        }
 
-                // Glossy Translucent Royal Blue & Gold Hero Balance Card
+        // Scrollable Dashboard Content underneath the FIXED header & above the FIXED bottom dock
+        LazyColumn(
+            modifier = Modifier
+                .weight(1f)
+                .fillMaxWidth()
+                .background(Color.Transparent),
+            contentPadding = PaddingValues(top = 12.dp, bottom = 114.dp),
+            verticalArrangement = Arrangement.spacedBy(14.dp)
+        ) {
+            item {
                 val incomeMinor = m?.totalIncomeMinor ?: 0L
                 val expenseMinor = m?.totalExpenseMinor ?: 0L
                 val spendRatio = if (incomeMinor > 0L) (expenseMinor.toDouble() / incomeMinor.toDouble()).toFloat().coerceIn(0f, 1f) else 0f
@@ -250,8 +259,31 @@ fun HomeDashboardScreen(
                     else -> Color(0xFFFF8A80)
                 }
 
-                // Metallic VISA / Mastercard Branded Balance Card (Name: NoteBook Mini)
                 val isMastercard = settings.balanceCardStyle == BalanceCardStyle.MASTERCARD
+                val clipboard = androidx.compose.ui.platform.LocalClipboardManager.current
+                var cardFlipped by remember { mutableStateOf(false) }
+                var showCvv by remember { mutableStateOf(false) }
+                var bkashRevealed by remember { mutableStateOf(false) }
+                val flipAngle by animateFloatAsState(
+                    targetValue = if (cardFlipped) 180f else 0f,
+                    animationSpec = spring(dampingRatio = Spring.DampingRatioNoBouncy, stiffness = Spring.StiffnessMediumLow),
+                    label = "cardFlip3D"
+                )
+                val density = androidx.compose.ui.platform.LocalDensity.current.density
+
+                val rawDigits = remember(settings.virtualCardDigits, isMastercard) {
+                    val base = if (settings.virtualCardDigits.length == 16) settings.virtualCardDigits else "4532881049202027"
+                    if (isMastercard) "5412" + base.drop(4) else "4532" + base.drop(4)
+                }
+                val formattedFullNumber = remember(rawDigits) {
+                    rawDigits.chunked(4).joinToString("  ")
+                }
+                val maskedNumber = remember(rawDigits) {
+                    "${rawDigits.take(4)}  ••••  ••••  ${rawDigits.takeLast(4)}"
+                }
+                val expiry = settings.virtualCardExpiry.ifBlank { "12/30" }
+                val cvvValue = settings.virtualCardCvv.ifBlank { "482" }
+
                 val cardGradient = when {
                     isMastercard && settings.themeMode == AppThemeMode.AMOLED -> listOf(
                         Color(0xFF0A0A0D), Color(0xFF1F161B), Color(0xFF2D1714)
@@ -260,23 +292,29 @@ fun HomeDashboardScreen(
                         Color(0xFF16181F), Color(0xFF252834), Color(0xFF3A1F24)
                     )
                     settings.themeMode == AppThemeMode.AMOLED -> listOf(
-                        Color(0xFF071122), Color(0xFF0E234E), Color(0xFF183A76)
+                        Color(0xFF050D1C), MaterialTheme.colorScheme.primaryContainer, Color(0xFF142B52)
                     )
                     else -> listOf(
                         fc.navyDeep,
-                        RoyalBlue,
-                        Color(0xFF1D66D4)
+                        MaterialTheme.colorScheme.primary,
+                        fc.navy
                     )
                 }
                 val cardBorderColors = if (isMastercard) {
-                    listOf(Color(0xFFFFB74D).copy(alpha = 0.72f), Color(0xFFEF5350).copy(alpha = 0.55f), Color.White.copy(alpha = 0.16f))
+                    listOf(Color(0xFFFFB74D).copy(alpha = 0.78f), Color(0xFFEF5350).copy(alpha = 0.58f), Color.White.copy(alpha = 0.16f))
                 } else {
-                    listOf(Color.White.copy(alpha = 0.68f), GoldLight.copy(alpha = 0.78f), Color.White.copy(alpha = 0.16f))
+                    listOf(Color.White.copy(alpha = 0.72f), GoldLight.copy(alpha = 0.80f), Color.White.copy(alpha = 0.18f))
                 }
 
+                // 3D Flippable VISA / Mastercard Virtual Card ("NoteBook Mini")
                 Box(
                     modifier = Modifier
                         .fillMaxWidth()
+                        .padding(horizontal = 16.dp)
+                        .graphicsLayer {
+                            rotationY = flipAngle
+                            cameraDistance = 14f * density
+                        }
                         .clip(RoundedCornerShape(26.dp))
                         .background(Brush.linearGradient(colors = cardGradient))
                         .border(
@@ -285,294 +323,482 @@ fun HomeDashboardScreen(
                             shape = RoundedCornerShape(26.dp)
                         )
                 ) {
-                    // Subtle metallic holographic sheen arcs
-                    Canvas(modifier = Modifier.matchParentSize()) {
-                        drawCircle(
-                            color = (if (isMastercard) Color(0xFFEB001B) else Color(0xFF60A5FA)).copy(alpha = 0.16f),
-                            radius = size.minDimension * 0.85f,
-                            center = Offset(size.width * 0.92f, size.height * 0.10f)
-                        )
-                        drawCircle(
-                            color = (if (isMastercard) Color(0xFFF79E1B) else GoldLight).copy(alpha = 0.12f),
-                            radius = size.minDimension * 0.65f,
-                            center = Offset(size.width * 0.08f, size.height * 0.96f)
-                        )
-                        drawArc(
-                            color = Color.White.copy(alpha = 0.09f),
-                            startAngle = -35f,
-                            sweepAngle = 140f,
-                            useCenter = false,
-                            topLeft = Offset(-size.width * 0.15f, -size.height * 0.45f),
-                            size = Size(size.width * 1.15f, size.height * 1.35f),
-                            style = Stroke(width = 2.5f)
-                        )
-                    }
-
-                    Column(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = 20.dp, vertical = 18.dp),
-                        verticalArrangement = Arrangement.spacedBy(10.dp)
-                    ) {
-                        // Top Row: App Brand Name ("NoteBook Mini") + Tappable VISA / Mastercard Emblem
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(8.dp)
-                            ) {
-                                // Realistic Metallic Gold EMV Chip
-                                Canvas(modifier = Modifier.size(width = 36.dp, height = 26.dp)) {
-                                    drawRoundRect(
-                                        brush = Brush.linearGradient(listOf(Color(0xFFFFE57F), Color(0xFFD4A017), Color(0xFFFFF1A8))),
-                                        cornerRadius = CornerRadius(6f, 6f)
-                                    )
-                                    drawRoundRect(
-                                        color = Color(0xFF8C6200).copy(alpha = 0.55f),
-                                        cornerRadius = CornerRadius(6f, 6f),
-                                        style = Stroke(width = 1.4f)
-                                    )
-                                    drawLine(Color(0xFF8C6200).copy(alpha = 0.5f), Offset(0f, size.height * 0.35f), Offset(size.width, size.height * 0.35f), 1.1f)
-                                    drawLine(Color(0xFF8C6200).copy(alpha = 0.5f), Offset(0f, size.height * 0.65f), Offset(size.width, size.height * 0.65f), 1.1f)
-                                    drawLine(Color(0xFF8C6200).copy(alpha = 0.5f), Offset(size.width * 0.34f, 0f), Offset(size.width * 0.34f, size.height), 1.1f)
-                                    drawLine(Color(0xFF8C6200).copy(alpha = 0.5f), Offset(size.width * 0.66f, 0f), Offset(size.width * 0.66f, size.height), 1.1f)
-                                }
-                                Icon(
-                                    imageVector = Icons.Filled.Wifi,
-                                    contentDescription = "Contactless",
-                                    tint = Color.White.copy(alpha = 0.72f),
-                                    modifier = Modifier
-                                        .size(18.dp)
-                                        .graphicsLayer { rotationZ = 90f }
+                    if (flipAngle <= 90f) {
+                        // FRONT FACE
+                        Box(modifier = Modifier.fillMaxWidth()) {
+                            Canvas(modifier = Modifier.matchParentSize()) {
+                                drawCircle(
+                                    color = (if (isMastercard) Color(0xFFEB001B) else Color(0xFF60A5FA)).copy(alpha = 0.16f),
+                                    radius = size.minDimension * 0.85f,
+                                    center = Offset(size.width * 0.92f, size.height * 0.10f)
                                 )
-                                Column {
-                                    Text(
-                                        text = "NoteBook Mini",
-                                        fontFamily = PlusJakartaFamily,
-                                        style = MaterialTheme.typography.titleSmall,
-                                        fontWeight = FontWeight.ExtraBold,
-                                        color = Color.White
-                                    )
-                                    Text(
-                                        text = if (isMastercard) "MASTERCARD PLATINUM" else "VISA SIGNATURE",
-                                        style = MaterialTheme.typography.labelSmall.copy(fontSize = 8.5.sp, letterSpacing = 1.sp),
-                                        color = GoldLight.copy(alpha = 0.9f),
-                                        fontWeight = FontWeight.Bold
-                                    )
-                                }
+                                drawCircle(
+                                    color = (if (isMastercard) Color(0xFFF79E1B) else GoldLight).copy(alpha = 0.14f),
+                                    radius = size.minDimension * 0.65f,
+                                    center = Offset(size.width * 0.08f, size.height * 0.96f)
+                                )
+                                drawArc(
+                                    color = Color.White.copy(alpha = 0.09f),
+                                    startAngle = -35f,
+                                    sweepAngle = 140f,
+                                    useCenter = false,
+                                    topLeft = Offset(-size.width * 0.15f, -size.height * 0.45f),
+                                    size = Size(size.width * 1.15f, size.height * 1.35f),
+                                    style = Stroke(width = 2.5f)
+                                )
                             }
 
-                            // Tappable Network Badge (switches VISA ↔ Mastercard!)
-                            Surface(
-                                shape = RoundedCornerShape(12.dp),
-                                color = Color.White.copy(alpha = 0.12f),
-                                border = BorderStroke(1.dp, Color.White.copy(alpha = 0.28f)),
+                            Column(
                                 modifier = Modifier
-                                    .minimumInteractiveComponentSize()
-                                    .clip(RoundedCornerShape(12.dp))
-                                    .clickable { onToggleCardStyle() }
-                                    .testTag("balance_card_network_toggle")
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 18.dp, vertical = 16.dp),
+                                verticalArrangement = Arrangement.spacedBy(10.dp)
                             ) {
-                                Box(
-                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
-                                    contentAlignment = Alignment.Center
+                                // Top Row: Chip + NFC + NoteBook Mini + Flip + VISA/MC toggle
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically
                                 ) {
-                                    if (isMastercard) {
-                                        Row(verticalAlignment = Alignment.CenterVertically) {
-                                            Box(
-                                                modifier = Modifier
-                                                    .size(20.dp)
-                                                    .background(Color(0xFFEB001B), CircleShape)
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                    ) {
+                                        Canvas(modifier = Modifier.size(width = 34.dp, height = 24.dp)) {
+                                            drawRoundRect(
+                                                brush = Brush.linearGradient(listOf(Color(0xFFFFE57F), Color(0xFFD4A017), Color(0xFFFFF1A8))),
+                                                cornerRadius = CornerRadius(6f, 6f)
                                             )
-                                            Box(
-                                                modifier = Modifier
-                                                    .offset(x = (-7).dp)
-                                                    .size(20.dp)
-                                                    .background(Color(0xFFF79E1B).copy(alpha = 0.92f), CircleShape)
+                                            drawRoundRect(
+                                                color = Color(0xFF8C6200).copy(alpha = 0.55f),
+                                                cornerRadius = CornerRadius(6f, 6f),
+                                                style = Stroke(width = 1.4f)
+                                            )
+                                            drawLine(Color(0xFF8C6200).copy(alpha = 0.5f), Offset(0f, size.height * 0.35f), Offset(size.width, size.height * 0.35f), 1.1f)
+                                            drawLine(Color(0xFF8C6200).copy(alpha = 0.5f), Offset(0f, size.height * 0.65f), Offset(size.width, size.height * 0.65f), 1.1f)
+                                            drawLine(Color(0xFF8C6200).copy(alpha = 0.5f), Offset(size.width * 0.34f, 0f), Offset(size.width * 0.34f, size.height), 1.1f)
+                                            drawLine(Color(0xFF8C6200).copy(alpha = 0.5f), Offset(size.width * 0.66f, 0f), Offset(size.width * 0.66f, size.height), 1.1f)
+                                        }
+                                        Icon(
+                                            imageVector = Icons.Filled.Wifi,
+                                            contentDescription = "Contactless",
+                                            tint = Color.White.copy(alpha = 0.72f),
+                                            modifier = Modifier.size(16.dp).graphicsLayer { rotationZ = 90f }
+                                        )
+                                        Column {
+                                            Text(
+                                                text = "NoteBook Mini",
+                                                fontFamily = PlusJakartaFamily,
+                                                style = MaterialTheme.typography.titleSmall,
+                                                fontWeight = FontWeight.ExtraBold,
+                                                color = Color.White
+                                            )
+                                            Text(
+                                                text = if (isMastercard) "VIRTUAL MASTERCARD" else "VIRTUAL VISA",
+                                                style = MaterialTheme.typography.labelSmall.copy(fontSize = 8.sp, letterSpacing = 0.9.sp),
+                                                color = GoldLight.copy(alpha = 0.92f),
+                                                fontWeight = FontWeight.Bold
                                             )
                                         }
-                                    } else {
-                                        Text(
-                                            text = "VISA",
-                                            fontFamily = PlusJakartaFamily,
-                                            fontStyle = FontStyle.Italic,
-                                            fontWeight = FontWeight.Black,
-                                            fontSize = 18.sp,
-                                            letterSpacing = 1.2.sp,
-                                            color = Color.White
-                                        )
+                                    }
+
+                                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+                                        // Flip Card to reveal Card Number, Expiry & CVV
+                                        Surface(
+                                            shape = CircleShape,
+                                            color = Color.White.copy(alpha = 0.14f),
+                                            border = BorderStroke(1.dp, Color.White.copy(alpha = 0.28f)),
+                                            modifier = Modifier
+                                                .minimumInteractiveComponentSize()
+                                                .size(34.dp)
+                                                .clip(CircleShape)
+                                                .clickable { cardFlipped = true }
+                                                .testTag("balance_card_flip_btn")
+                                        ) {
+                                            Box(contentAlignment = Alignment.Center) {
+                                                Icon(Icons.Filled.CreditCard, contentDescription = if (isBn) "কার্ডের তথ্য" else "Card Details", tint = GoldLight, modifier = Modifier.size(17.dp))
+                                            }
+                                        }
+                                        // Tappable Network Badge (switches VISA ↔ Mastercard!)
+                                        Surface(
+                                            shape = RoundedCornerShape(12.dp),
+                                            color = Color.White.copy(alpha = 0.12f),
+                                            border = BorderStroke(1.dp, Color.White.copy(alpha = 0.28f)),
+                                            modifier = Modifier
+                                                .minimumInteractiveComponentSize()
+                                                .clip(RoundedCornerShape(12.dp))
+                                                .clickable { onToggleCardStyle() }
+                                                .testTag("balance_card_network_toggle")
+                                        ) {
+                                            Box(
+                                                modifier = Modifier.padding(horizontal = 9.dp, vertical = 5.dp),
+                                                contentAlignment = Alignment.Center
+                                            ) {
+                                                if (isMastercard) {
+                                                    Row(verticalAlignment = Alignment.CenterVertically) {
+                                                        Box(modifier = Modifier.size(18.dp).background(Color(0xFFEB001B), CircleShape))
+                                                        Box(modifier = Modifier.offset(x = (-6).dp).size(18.dp).background(Color(0xFFF79E1B).copy(alpha = 0.92f), CircleShape))
+                                                    }
+                                                } else {
+                                                    Text(
+                                                        text = "VISA",
+                                                        fontFamily = PlusJakartaFamily,
+                                                        fontStyle = FontStyle.Italic,
+                                                        fontWeight = FontWeight.Black,
+                                                        fontSize = 16.sp,
+                                                        letterSpacing = 1.sp,
+                                                        color = Color.White
+                                                    )
+                                                }
+                                            }
+                                        }
                                     }
                                 }
-                            }
-                        }
 
-                        // Balance Tap Zone (Tap to Show / Hide Balance)
-                        Column(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .clip(RoundedCornerShape(14.dp))
-                                .clickable { onTogglePrivacy() }
-                                .testTag("dashboard_balance_tap_zone")
-                                .padding(vertical = 2.dp)
-                        ) {
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.SpaceBetween,
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                                // bKash-style Tap to Show Balance Sliding Pill
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
                                     Text(
                                         text = s.availableBalance.uppercase(),
                                         style = MaterialTheme.typography.labelSmall.copy(letterSpacing = 0.9.sp),
                                         color = GoldLight,
                                         fontWeight = FontWeight.Bold
                                     )
-                                    Icon(
-                                        imageVector = if (hideBal) Icons.Filled.VisibilityOff else Icons.Filled.Visibility,
-                                        contentDescription = if (isBn) "ব্যালেন্স লুকান/দেখান" else "Hide/Show Balance",
-                                        tint = Color.White.copy(alpha = 0.80f),
-                                        modifier = Modifier.size(16.dp)
-                                    )
+                                    Surface(
+                                        shape = RoundedCornerShape(50),
+                                        color = Color.White.copy(alpha = 0.14f),
+                                        border = BorderStroke(0.8.dp, healthColor.copy(alpha = 0.6f)),
+                                        modifier = Modifier.clickable { onNavigate(Routes.CURRENCY) }
+                                    ) {
+                                        Text(
+                                            text = "${baseCur.flagEmoji} ${baseCur.code} • $healthLabel",
+                                            style = MaterialTheme.typography.labelSmall.copy(fontSize = 9.5.sp),
+                                            color = healthColor,
+                                            fontWeight = FontWeight.Bold,
+                                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+                                        )
+                                    }
                                 }
-                                Surface(
-                                    shape = RoundedCornerShape(50),
-                                    color = Color.White.copy(alpha = 0.14f),
-                                    border = BorderStroke(0.8.dp, healthColor.copy(alpha = 0.6f)),
-                                    modifier = Modifier.clickable { onNavigate(Routes.CURRENCY) }
+
+                                BkashBalancePill(
+                                    isRevealed = bkashRevealed || !hideBal,
+                                    amountText = Money.format(m?.availableBalanceMinor ?: 0L, baseCur.symbol, baseCur.decimalDigits, bnDigits),
+                                    currencySymbol = baseCur.symbol,
+                                    tapLabel = if (isBn) "ব্যালেন্স দেখতে ট্যাপ করুন" else "Tap for balance",
+                                    onToggle = {
+                                        if (!hideBal) {
+                                            onTogglePrivacy()
+                                            bkashRevealed = false
+                                        } else {
+                                            bkashRevealed = !bkashRevealed
+                                        }
+                                    },
+                                    pillBackground = Color.White.copy(alpha = 0.95f),
+                                    textColor = DeepNavy,
+                                    autoHideMs = if (hideBal) 6000L else 0L,
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .testTag("dashboard_balance_tap_zone")
+                                )
+
+                                // Virtual Card Number + Expiry + CVV hint row (tap to flip for full details)
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .clip(RoundedCornerShape(10.dp))
+                                        .clickable { cardFlipped = true }
+                                        .padding(vertical = 2.dp),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically
                                 ) {
                                     Text(
-                                        text = "${baseCur.flagEmoji} ${baseCur.code} • $healthLabel",
-                                        style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp),
-                                        color = healthColor,
-                                        fontWeight = FontWeight.Bold,
-                                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+                                        text = maskedNumber,
+                                        fontFamily = DisplayNumberFamily,
+                                        fontSize = 13.sp,
+                                        letterSpacing = 1.4.sp,
+                                        color = Color.White.copy(alpha = 0.90f),
+                                        fontWeight = FontWeight.SemiBold
+                                    )
+                                    Row(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
+                                        Text(
+                                            text = "EXP $expiry",
+                                            style = MaterialTheme.typography.labelSmall.copy(fontSize = 9.sp, letterSpacing = 0.6.sp),
+                                            color = GoldLight,
+                                            fontWeight = FontWeight.Bold
+                                        )
+                                        Text(
+                                            text = "CVV •••",
+                                            style = MaterialTheme.typography.labelSmall.copy(fontSize = 9.sp, letterSpacing = 0.6.sp),
+                                            color = Color.White.copy(alpha = 0.80f),
+                                            fontWeight = FontWeight.Bold
+                                        )
+                                    }
+                                }
+
+                                // Live Income − Expense Visual Ratio Bar
+                                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.SpaceBetween
+                                    ) {
+                                        Text(
+                                            text = if (isBn)
+                                                "আয় থেকে খরচ: ${if (bnDigits) Money.toBengaliDigits(spendPct.toString()) else spendPct}%"
+                                            else
+                                                "Spent of Income: $spendPct%",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = Color.White.copy(alpha = 0.86f)
+                                        )
+                                        Text(
+                                            text = if (isBn) "বাকি আয়: ${fmt(remainingFromIncome)}" else "Left: ${fmt(remainingFromIncome)}",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = healthColor,
+                                            fontWeight = FontWeight.Bold
+                                        )
+                                    }
+                                    Box(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .height(6.dp)
+                                            .clip(RoundedCornerShape(50))
+                                            .background(Color.White.copy(alpha = 0.20f))
+                                    ) {
+                                        Box(
+                                            modifier = Modifier
+                                                .fillMaxHeight()
+                                                .fillMaxWidth(spendRatio)
+                                                .clip(RoundedCornerShape(50))
+                                                .background(
+                                                    Brush.horizontalGradient(
+                                                        if (spendPct > 90) listOf(Color(0xFFFB923C), Color(0xFFEF4444))
+                                                        else listOf(Color(0xFF34D399), GoldLight)
+                                                    )
+                                                )
+                                        )
+                                    }
+                                }
+
+                                HorizontalDivider(color = Color.White.copy(alpha = 0.18f))
+
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    HeroMiniMetric(
+                                        label = s.totalIncome,
+                                        value = fmt(incomeMinor),
+                                        icon = Icons.Filled.ArrowDownward,
+                                        topColor = Color(0xFF34D399),
+                                        bottomColor = Color(0xFF047857),
+                                        useLatinFont = !bnDigits || hideBal,
+                                        animPhase = 0,
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .clip(RoundedCornerShape(14.dp))
+                                            .clickable { onNavigate(Routes.TX_LIST_INCOME) }
+                                            .padding(vertical = 2.dp)
+                                            .testTag("dashboard_total_income")
+                                    )
+                                    Box(
+                                        modifier = Modifier
+                                            .width(1.dp)
+                                            .height(40.dp)
+                                            .background(Color.White.copy(alpha = 0.22f))
+                                    )
+                                    HeroMiniMetric(
+                                        label = s.totalExpense,
+                                        value = fmt(expenseMinor),
+                                        icon = Icons.Filled.ArrowUpward,
+                                        topColor = Color(0xFFFB7185),
+                                        bottomColor = Color(0xFFBE123C),
+                                        useLatinFont = !bnDigits || hideBal,
+                                        animPhase = 450,
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .clip(RoundedCornerShape(14.dp))
+                                            .clickable { onNavigate(Routes.TX_LIST_EXPENSE) }
+                                            .padding(vertical = 2.dp)
+                                            .testTag("dashboard_total_expense")
                                     )
                                 }
                             }
-                            Text(
-                                text = fmt(m?.availableBalanceMinor ?: 0L),
-                                fontFamily = if (bnDigits && !hideBal) HindSiliguriFamily else DisplayNumberFamily,
-                                fontSize = 31.sp,
-                                fontWeight = FontWeight.ExtraBold,
-                                color = Color.White,
-                                modifier = Modifier.testTag("dashboard_available_balance")
-                            )
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.SpaceBetween,
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                Text(
-                                    text = "••••  ••••  ••••  2027",
-                                    fontFamily = DisplayNumberFamily,
-                                    fontSize = 13.sp,
-                                    letterSpacing = 1.6.sp,
-                                    color = Color.White.copy(alpha = 0.82f),
-                                    fontWeight = FontWeight.Medium
-                                )
-                                Text(
-                                    text = "VALID THRU 12/30",
-                                    style = MaterialTheme.typography.labelSmall.copy(fontSize = 8.5.sp, letterSpacing = 0.8.sp),
-                                    color = Color.White.copy(alpha = 0.72f),
-                                    fontWeight = FontWeight.SemiBold
-                                )
-                            }
                         }
-
-                        // Live Income − Expense Visual Ratio Bar
-                        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.SpaceBetween
-                            ) {
-                                Text(
-                                    text = if (isBn)
-                                        "আয় থেকে খরচ: ${if (bnDigits) Money.toBengaliDigits(spendPct.toString()) else spendPct}%"
-                                    else
-                                        "Spent of Income: $spendPct%",
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = Color.White.copy(alpha = 0.86f)
-                                )
-                                Text(
-                                    text = if (isBn) "বাকি আয়: ${fmt(remainingFromIncome)}" else "Left: ${fmt(remainingFromIncome)}",
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = healthColor,
-                                    fontWeight = FontWeight.Bold
-                                )
-                            }
+                    } else {
+                        // BACK FACE (mirrored so text reads cleanly when rotated 180°)
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .graphicsLayer { rotationY = 180f }
+                                .padding(vertical = 16.dp),
+                            verticalArrangement = Arrangement.spacedBy(12.dp)
+                        ) {
+                            // Magnetic Stripe
                             Box(
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .height(6.dp)
-                                    .clip(RoundedCornerShape(50))
-                                    .background(Color.White.copy(alpha = 0.20f))
-                            ) {
-                                Box(
-                                    modifier = Modifier
-                                        .fillMaxHeight()
-                                        .fillMaxWidth(spendRatio)
-                                        .clip(RoundedCornerShape(50))
-                                        .background(
-                                            Brush.horizontalGradient(
-                                                if (spendPct > 90) listOf(Color(0xFFFB923C), Color(0xFFEF4444))
-                                                else listOf(Color(0xFF34D399), GoldLight)
-                                            )
-                                        )
-                                )
-                            }
-                        }
-
-                        HorizontalDivider(color = Color.White.copy(alpha = 0.18f))
-
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(12.dp),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            HeroMiniMetric(
-                                label = s.totalIncome,
-                                value = fmt(incomeMinor),
-                                icon = Icons.Filled.ArrowDownward,
-                                topColor = Color(0xFF34D399),
-                                bottomColor = Color(0xFF047857),
-                                useLatinFont = !bnDigits || hideBal,
-                                animPhase = 0,
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .clip(RoundedCornerShape(14.dp))
-                                    .clickable { onNavigate(Routes.TX_LIST_INCOME) }
-                                    .padding(vertical = 2.dp)
-                                    .testTag("dashboard_total_income")
-                            )
-                            Box(
-                                modifier = Modifier
-                                    .width(1.dp)
                                     .height(40.dp)
-                                    .background(Color.White.copy(alpha = 0.22f))
+                                    .background(Color(0xFF0B0E14))
                             )
-                            HeroMiniMetric(
-                                label = s.totalExpense,
-                                value = fmt(expenseMinor),
-                                icon = Icons.Filled.ArrowUpward,
-                                topColor = Color(0xFFFB7185),
-                                bottomColor = Color(0xFFBE123C),
-                                useLatinFont = !bnDigits || hideBal,
-                                animPhase = 450,
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .clip(RoundedCornerShape(14.dp))
-                                    .clickable { onNavigate(Routes.TX_LIST_EXPENSE) }
-                                    .padding(vertical = 2.dp)
-                                    .testTag("dashboard_total_expense")
-                            )
+                            Column(
+                                modifier = Modifier.padding(horizontal = 18.dp),
+                                verticalArrangement = Arrangement.spacedBy(10.dp)
+                            ) {
+                                Row(
+                                    Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Text(
+                                        if (isBn) "ভার্চুয়াল কার্ড তথ্য (ব্যক্তিগত হিসাব)" else "Virtual Record Card Details",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = GoldLight,
+                                        fontWeight = FontWeight.Bold
+                                    )
+                                    Surface(
+                                        shape = RoundedCornerShape(50),
+                                        color = Color.White.copy(alpha = 0.16f),
+                                        modifier = Modifier
+                                            .clip(RoundedCornerShape(50))
+                                            .clickable { cardFlipped = false }
+                                    ) {
+                                        Row(
+                                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                        ) {
+                                            Icon(Icons.Filled.Refresh, contentDescription = null, tint = Color.White, modifier = Modifier.size(14.dp))
+                                            Text(if (isBn) "সামনে" else "Front", color = Color.White, style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.Bold)
+                                        }
+                                    }
+                                }
+
+                                // Full Card Number with Copy button
+                                Surface(
+                                    shape = RoundedCornerShape(12.dp),
+                                    color = Color.White.copy(alpha = 0.12f),
+                                    border = BorderStroke(1.dp, Color.White.copy(alpha = 0.25f)),
+                                    modifier = Modifier.fillMaxWidth()
+                                ) {
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 10.dp),
+                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Column {
+                                            Text("CARD NUMBER", style = MaterialTheme.typography.labelSmall.copy(fontSize = 8.5.sp), color = Color.White.copy(alpha = 0.7f))
+                                            Text(
+                                                text = formattedFullNumber,
+                                                fontFamily = DisplayNumberFamily,
+                                                fontSize = 15.sp,
+                                                fontWeight = FontWeight.ExtraBold,
+                                                color = Color.White,
+                                                letterSpacing = 1.sp
+                                            )
+                                        }
+                                        IconButton(onClick = {
+                                            clipboard.setText(androidx.compose.ui.text.AnnotatedString(rawDigits))
+                                            onCopied(if (isBn) "ভার্চুয়াল কার্ড নম্বর কপি হয়েছে" else "Virtual card number copied")
+                                        }) {
+                                            Icon(Icons.Filled.ContentCopy, contentDescription = "Copy", tint = GoldLight, modifier = Modifier.size(18.dp))
+                                        }
+                                    }
+                                }
+
+                                // Signature Strip + Expiry + Revealable CVV
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Box(
+                                        modifier = Modifier
+                                            .weight(1.2f)
+                                            .height(42.dp)
+                                            .clip(RoundedCornerShape(8.dp))
+                                            .background(Color.White.copy(alpha = 0.90f))
+                                            .padding(horizontal = 10.dp),
+                                        contentAlignment = Alignment.CenterStart
+                                    ) {
+                                        Text(
+                                            text = "NoteBook Mini",
+                                            fontFamily = PlusJakartaFamily,
+                                            fontStyle = FontStyle.Italic,
+                                            color = DeepNavy.copy(alpha = 0.8f),
+                                            fontWeight = FontWeight.Bold
+                                        )
+                                    }
+                                    Surface(
+                                        shape = RoundedCornerShape(8.dp),
+                                        color = Color.White.copy(alpha = 0.16f),
+                                        modifier = Modifier
+                                            .weight(0.9f)
+                                            .height(42.dp)
+                                    ) {
+                                        Column(
+                                            modifier = Modifier.fillMaxSize(),
+                                            verticalArrangement = Arrangement.Center,
+                                            horizontalAlignment = Alignment.CenterHorizontally
+                                        ) {
+                                            Text("VALID THRU", style = MaterialTheme.typography.labelSmall.copy(fontSize = 7.5.sp), color = GoldLight)
+                                            Text(expiry, fontFamily = DisplayNumberFamily, color = Color.White, fontWeight = FontWeight.Bold, fontSize = 13.sp)
+                                        }
+                                    }
+                                    Surface(
+                                        shape = RoundedCornerShape(8.dp),
+                                        color = Color.White.copy(alpha = 0.22f),
+                                        border = BorderStroke(1.dp, GoldLight.copy(alpha = 0.6f)),
+                                        modifier = Modifier
+                                            .weight(0.8f)
+                                            .height(42.dp)
+                                            .clip(RoundedCornerShape(8.dp))
+                                            .clickable { showCvv = !showCvv }
+                                            .testTag("balance_card_cvv_toggle")
+                                    ) {
+                                        Column(
+                                            modifier = Modifier.fillMaxSize(),
+                                            verticalArrangement = Arrangement.Center,
+                                            horizontalAlignment = Alignment.CenterHorizontally
+                                        ) {
+                                            Text("CVV", style = MaterialTheme.typography.labelSmall.copy(fontSize = 7.5.sp), color = GoldLight)
+                                            Text(
+                                                text = if (showCvv) cvvValue else "•••",
+                                                fontFamily = DisplayNumberFamily,
+                                                color = Color.White,
+                                                fontWeight = FontWeight.ExtraBold,
+                                                fontSize = 13.sp
+                                            )
+                                        }
+                                    }
+                                }
+
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Text(
+                                        text = if (isBn) "CVV দেখতে বক্সে ট্যাপ করুন" else "Tap CVV box to reveal",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = Color.White.copy(alpha = 0.72f)
+                                    )
+                                    Text(
+                                        text = if (isMastercard) "MASTERCARD" else "VISA SIGNATURE",
+                                        fontFamily = PlusJakartaFamily,
+                                        fontStyle = FontStyle.Italic,
+                                        fontWeight = FontWeight.Black,
+                                        color = GoldLight,
+                                        fontSize = 12.sp
+                                    )
+                                }
+                            }
                         }
                     }
                 }
             }
-        }
 
         // Unconverted currency warning banner
         if ((m?.unconvertedCount ?: 0) > 0) {
@@ -866,13 +1092,15 @@ fun HomeDashboardScreen(
                             0 -> MonthlyIncomeExpenseBarChart(
                                 months = m.lastSixMonths,
                                 currencySymbol = baseCur.symbol,
-                                decimals = baseCur.decimalDigits
+                                decimals = baseCur.decimalDigits,
+                                useBengaliDigits = bnDigits
                             )
                             1 -> TrendLineChart(
                                 months = m.lastSixMonths,
                                 currencySymbol = baseCur.symbol,
                                 decimals = baseCur.decimalDigits,
-                                plotIncome = true
+                                plotIncome = true,
+                                useBengaliDigits = bnDigits
                             )
                             else -> CategoryPieChart(
                                 items = m.currentMonthSummary.expenseByCategory,
@@ -945,38 +1173,89 @@ fun HomeDashboardScreen(
             }
         }
 
-        // 6. Monthly Budget Progress
+        // 6. Real-Time Per-Category Monthly Budget Progress & Alert Card
         if (state.settings.showBudgetOnDashboard && m != null) {
             val monthBudgets = state.budgets.filter { it.yearMonth == curMonthKey && it.currencyCode == baseCur.code }
-            val overallBudget = monthBudgets.firstOrNull { it.scopeKey == "OVERALL" }
-            if (overallBudget != null || monthBudgets.isNotEmpty()) {
+            if (monthBudgets.isNotEmpty()) {
                 item {
-                    val b = overallBudget ?: monthBudgets.first()
-                    val spent = m.currentMonthSummary.expenseMinor
-                    val ratio = if (b.limitMinor > 0L) (spent.toDouble() / b.limitMinor.toDouble()).toFloat().coerceIn(0f, 1.2f) else 0f
-                    val isWarn = ratio * 100 >= b.warningPercent
+                    val budgetRows = monthBudgets.map { b ->
+                        val spent = computeBudgetSpent?.invoke(b) ?: when (b.scopeKey) {
+                            "OVERALL" -> m.currentMonthSummary.expenseMinor
+                            "RENT" -> m.currentMonthSummary.rentPaidMinor
+                            "BILLS" -> m.currentMonthSummary.billsPaidMinor
+                            "GROCERY" -> m.currentMonthSummary.marketExpenseMinor
+                            else -> m.currentMonthSummary.expenseByCategory.firstOrNull { it.categoryName.equals(b.displayName, true) }?.amountMinor ?: 0L
+                        }
+                        val ratio = if (b.limitMinor > 0L) (spent.toDouble() / b.limitMinor.toDouble()).toFloat() else 0f
+                        val pct = (ratio * 100).toInt()
+                        Triple(b, spent, ratio to pct)
+                    }.sortedByDescending { it.third.second }
+                    val warnCount = budgetRows.count { it.third.second >= it.first.warningPercent }
+
                     GlassCard(
                         modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp),
-                        cornerRadius = 22.dp,
+                        cornerRadius = 24.dp,
                         onClick = { onNavigate(Routes.BUDGETS) }
                     ) {
-                        Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                                Text(s.budgetProgress, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
-                                Text(
-                                    "${(ratio * 100).toInt()}%",
-                                    fontFamily = DisplayNumberFamily,
-                                    color = if (isWarn) fc.expense else MaterialTheme.colorScheme.primary,
-                                    fontWeight = FontWeight.Bold
-                                )
+                        Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                            Row(
+                                Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    Icon3DBadge(
+                                        icon = Icons.Filled.TrackChanges,
+                                        topColor = if (warnCount > 0) Color(0xFFFB7185) else MaterialTheme.colorScheme.primary,
+                                        bottomColor = if (warnCount > 0) Color(0xFFBE123C) else fc.navyDeep,
+                                        size = 34.dp,
+                                        iconSize = 17.dp,
+                                        cornerRadius = 11.dp,
+                                        liveAnimation = if (warnCount > 0) Icon3DAnimation.PULSE else Icon3DAnimation.SHIMMER
+                                    )
+                                    Text(s.budgetProgress, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                                }
+                                if (warnCount > 0) {
+                                    Surface(shape = RoundedCornerShape(50), color = fc.expense.copy(alpha = 0.14f)) {
+                                        Text(
+                                            if (isBn) "${Money.toBengaliDigits(warnCount.toString())} সতর্কতা" else "$warnCount Alert",
+                                            color = fc.expense,
+                                            style = MaterialTheme.typography.labelSmall,
+                                            fontWeight = FontWeight.ExtraBold,
+                                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+                                        )
+                                    }
+                                } else {
+                                    Text(s.seeAll, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.primary, fontWeight = FontWeight.Bold)
+                                }
                             }
-                            LinearProgressIndicator(
-                                progress = { ratio.coerceIn(0f, 1f) },
-                                modifier = Modifier.fillMaxWidth().height(9.dp).clip(RoundedCornerShape(50)),
-                                color = if (isWarn) fc.expense else MaterialTheme.colorScheme.primary,
-                                trackColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.6f)
-                            )
-                            Text("${fmt(spent)} / ${fmt(b.limitMinor)}", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            budgetRows.take(3).forEach { (b, spent, rp) ->
+                                val (ratio, pct) = rp
+                                val col = when {
+                                    ratio >= 1f -> fc.expense
+                                    pct >= b.warningPercent -> fc.warning
+                                    else -> fc.income
+                                }
+                                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                                        Text(b.displayName, style = MaterialTheme.typography.bodySmall, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                        Text(
+                                            "${if (bnDigits) Money.toBengaliDigits(pct.toString()) else pct}% • ${fmt(spent)} / ${fmt(b.limitMinor)}",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = col,
+                                            fontWeight = FontWeight.Bold
+                                        )
+                                    }
+                                    Box(
+                                        modifier = Modifier.fillMaxWidth().height(8.dp).clip(RoundedCornerShape(50)).background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.6f))
+                                    ) {
+                                        Box(
+                                            modifier = Modifier.fillMaxHeight().fillMaxWidth(ratio.coerceIn(0f, 1f)).clip(RoundedCornerShape(50))
+                                                .background(Brush.horizontalGradient(listOf(col.copy(alpha = 0.72f), col)))
+                                        )
+                                    }
+                                }
+                            }
                         }
                     }
                 }
@@ -1148,6 +1427,7 @@ fun HomeDashboardScreen(
                 )
             }
         }
+    }
     }
 
     longPressedTx?.let { tx ->

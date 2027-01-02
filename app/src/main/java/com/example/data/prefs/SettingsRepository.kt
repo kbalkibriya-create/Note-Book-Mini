@@ -69,7 +69,10 @@ data class UserSettings(
     val notificationSoundEnabled: Boolean = true,
     val notificationSoundUri: String? = null, // null = system default notification sound
     val notificationSoundName: String = "System Default",
-    val notificationVibrate: Boolean = true
+    val notificationVibrate: Boolean = true,
+    val virtualCardDigits: String = "", // 16 digits persisted locally for NoteBook Mini virtual card
+    val virtualCardCvv: String = "", // 3 digits persisted locally
+    val virtualCardExpiry: String = "12/30"
 )
 
 class SettingsRepository(private val context: Context) {
@@ -113,6 +116,9 @@ class SettingsRepository(private val context: Context) {
         val NOTIF_SOUND_URI = stringPreferencesKey("notif_sound_uri")
         val NOTIF_SOUND_NAME = stringPreferencesKey("notif_sound_name")
         val NOTIF_VIBRATE = booleanPreferencesKey("notif_vibrate")
+        val VIRTUAL_CARD_DIGITS = stringPreferencesKey("virtual_card_digits")
+        val VIRTUAL_CARD_CVV = stringPreferencesKey("virtual_card_cvv")
+        val VIRTUAL_CARD_EXPIRY = stringPreferencesKey("virtual_card_expiry")
     }
 
     val settingsFlow: Flow<UserSettings> = context.settingsDataStore.data.map { p ->
@@ -167,7 +173,10 @@ class SettingsRepository(private val context: Context) {
             notificationSoundEnabled = p[Keys.NOTIF_SOUND_ENABLED] ?: true,
             notificationSoundUri = p[Keys.NOTIF_SOUND_URI],
             notificationSoundName = p[Keys.NOTIF_SOUND_NAME] ?: "System Default",
-            notificationVibrate = p[Keys.NOTIF_VIBRATE] ?: true
+            notificationVibrate = p[Keys.NOTIF_VIBRATE] ?: true,
+            virtualCardDigits = p[Keys.VIRTUAL_CARD_DIGITS] ?: "",
+            virtualCardCvv = p[Keys.VIRTUAL_CARD_CVV] ?: "",
+            virtualCardExpiry = p[Keys.VIRTUAL_CARD_EXPIRY] ?: "12/30"
         )
     }
 
@@ -346,6 +355,36 @@ class SettingsRepository(private val context: Context) {
 
     suspend fun setNotificationVibrate(enabled: Boolean) {
         context.settingsDataStore.edit { it[Keys.NOTIF_VIBRATE] = enabled }
+    }
+
+    suspend fun ensureVirtualCardDetails(): Triple<String, String, String> {
+        var result = Triple("", "", "12/30")
+        context.settingsDataStore.edit { p ->
+            var digits = p[Keys.VIRTUAL_CARD_DIGITS].orEmpty()
+            var cvv = p[Keys.VIRTUAL_CARD_CVV].orEmpty()
+            var expiry = p[Keys.VIRTUAL_CARD_EXPIRY].orEmpty()
+            if (digits.length != 16 || cvv.length != 3 || expiry.isBlank()) {
+                val rnd = java.security.SecureRandom()
+                if (digits.length != 16) {
+                    val rest = (1..11).joinToString("") { rnd.nextInt(10).toString() }
+                    digits = "4532" + rest + "7"
+                }
+                if (cvv.length != 3) {
+                    cvv = String.format("%03d", 100 + rnd.nextInt(900))
+                }
+                if (expiry.isBlank()) {
+                    val cal = java.util.Calendar.getInstance()
+                    val mm = String.format("%02d", (cal.get(java.util.Calendar.MONTH) + 1).coerceIn(1, 12))
+                    val yy = ((cal.get(java.util.Calendar.YEAR) + 4) % 100)
+                    expiry = "$mm/${String.format("%02d", yy)}"
+                }
+                p[Keys.VIRTUAL_CARD_DIGITS] = digits
+                p[Keys.VIRTUAL_CARD_CVV] = cvv
+                p[Keys.VIRTUAL_CARD_EXPIRY] = expiry
+            }
+            result = Triple(digits, cvv, expiry)
+        }
+        return result
     }
 
     suspend fun updateDashboardToggle(key: String, value: Boolean) {

@@ -50,9 +50,13 @@ import java.io.File
 import kotlin.math.cos
 import kotlin.math.sin
 
+import androidx.compose.foundation.Image
+import androidx.compose.ui.res.painterResource
+import com.example.R
+
 val LocalGlassSettings = compositionLocalOf { UserSettings() }
 
-enum class Icon3DAnimation { NONE, BREATHE, FLOAT, PULSE }
+enum class Icon3DAnimation { NONE, BREATHE, FLOAT, PULSE, SHIMMER, BOUNCE }
 
 /**
  * Full-display edge-to-edge blurred ambient backdrop supporting:
@@ -330,15 +334,16 @@ fun GlassCard(
     }
     val baseFill by animateColorAsState(targetFill, tween(280), label = "glassFill")
 
+    val primaryTint = MaterialTheme.colorScheme.primary
     val borderBrush = Brush.linearGradient(
         colors = if (isDark) listOf(
-            Color.White.copy(alpha = 0.32f),
-            Color.White.copy(alpha = 0.08f),
-            GoldLight.copy(alpha = 0.16f)
+            Color.White.copy(alpha = 0.34f),
+            primaryTint.copy(alpha = 0.24f),
+            GoldLight.copy(alpha = 0.20f)
         ) else listOf(
             Color.White.copy(alpha = 0.96f),
-            Color.White.copy(alpha = 0.44f),
-            RoyalBlue.copy(alpha = 0.16f)
+            Color.White.copy(alpha = 0.48f),
+            primaryTint.copy(alpha = 0.22f)
         )
     )
     val shape = RoundedCornerShape(cornerRadius)
@@ -359,8 +364,8 @@ fun GlassCard(
             .shadow(
                 elevation = if (isDark) 6.dp else 10.dp,
                 shape = shape,
-                ambientColor = if (isDark) Color.Black.copy(alpha = 0.45f) else RoyalBlue.copy(alpha = 0.15f),
-                spotColor = if (isDark) Color.Black.copy(alpha = 0.45f) else RoyalBlue.copy(alpha = 0.15f)
+                ambientColor = if (isDark) Color.Black.copy(alpha = 0.48f) else primaryTint.copy(alpha = 0.16f),
+                spotColor = if (isDark) Color.Black.copy(alpha = 0.48f) else primaryTint.copy(alpha = 0.16f)
             )
             .then(
                 when {
@@ -421,13 +426,17 @@ fun Icon3DBadge(
 
     val liveScale: Float
     val liveOffsetY: Float
+    val liveTilt: Float
     val liveAlphaRing: Float
+    val liveShimmerX: Float
 
     if (liveAnimation != Icon3DAnimation.NONE) {
         val infinite = rememberInfiniteTransition(label = "icon3d")
         val duration = when (liveAnimation) {
             Icon3DAnimation.FLOAT -> 2600
-            Icon3DAnimation.PULSE -> 1900
+            Icon3DAnimation.PULSE -> 1800
+            Icon3DAnimation.SHIMMER -> 2400
+            Icon3DAnimation.BOUNCE -> 1650
             else -> 2300
         }
         val t by infinite.animateFloat(
@@ -435,22 +444,31 @@ fun Icon3DBadge(
             targetValue = 1f,
             animationSpec = infiniteRepeatable(
                 animation = tween(duration, easing = FastOutSlowInEasing),
-                repeatMode = RepeatMode.Reverse,
+                repeatMode = if (liveAnimation == Icon3DAnimation.SHIMMER) RepeatMode.Restart else RepeatMode.Reverse,
                 initialStartOffset = StartOffset(animPhaseOffsetMs.coerceAtLeast(0))
             ),
             label = "t3d"
         )
         liveScale = when (liveAnimation) {
             Icon3DAnimation.BREATHE -> 0.96f + t * 0.08f
-            Icon3DAnimation.PULSE -> 0.97f + t * 0.06f
+            Icon3DAnimation.PULSE -> 0.96f + t * 0.07f
+            Icon3DAnimation.BOUNCE -> if (t > 0.65f) 1.04f else 0.96f + t * 0.04f
             else -> 1f
         }
-        liveOffsetY = if (liveAnimation == Icon3DAnimation.FLOAT) (-2.6f + t * 5.2f) else 0f
-        liveAlphaRing = if (liveAnimation == Icon3DAnimation.PULSE) (0.35f - t * 0.25f) else 0f
+        liveOffsetY = when (liveAnimation) {
+            Icon3DAnimation.FLOAT -> -3.0f + t * 6.0f
+            Icon3DAnimation.BOUNCE -> -kotlin.math.sin(t * Math.PI).toFloat() * 4.5f
+            else -> 0f
+        }
+        liveTilt = if (liveAnimation == Icon3DAnimation.FLOAT) (-2.2f + t * 4.4f) else 0f
+        liveAlphaRing = if (liveAnimation == Icon3DAnimation.PULSE) (0.38f - t * 0.28f) else 0f
+        liveShimmerX = if (liveAnimation == Icon3DAnimation.SHIMMER) (-1.2f + t * 2.8f) else -2f
     } else {
         liveScale = 1f
         liveOffsetY = 0f
+        liveTilt = 0f
         liveAlphaRing = 0f
+        liveShimmerX = -2f
     }
 
     Box(
@@ -460,6 +478,7 @@ fun Icon3DBadge(
                 scaleX = liveScale
                 scaleY = liveScale
                 translationY = liveOffsetY
+                rotationZ = liveTilt
             },
         contentAlignment = Alignment.Center
     ) {
@@ -541,6 +560,17 @@ fun Icon3DBadge(
                     radius = this.size.width * 0.36f,
                     center = Offset(this.size.width * 0.85f, this.size.height * 0.88f)
                 )
+                // Optional sweeping diagonal metallic light sheen
+                if (liveShimmerX > -1.5f) {
+                    val sx = liveShimmerX * this.size.width
+                    drawRect(
+                        brush = Brush.linearGradient(
+                            colors = listOf(Color.Transparent, Color.White.copy(alpha = 0.55f), Color.Transparent),
+                            start = Offset(sx - this.size.width * 0.35f, 0f),
+                            end = Offset(sx + this.size.width * 0.25f, this.size.height)
+                        )
+                    )
+                }
             }
             // Subtle extruded shadow behind icon vector
             Icon(
@@ -669,3 +699,227 @@ fun DeveloperInfoCard(
         }
     }
 }
+
+/**
+ * Official NoteBook Mini Logo with continuous diagonal metallic-gold shine sweep
+ * and luminous rim aura visible across Light, Dark, and AMOLED themes.
+ */
+@Composable
+fun ShiningAppLogo(
+    size: Dp = 50.dp,
+    cornerRadius: Dp = 16.dp,
+    modifier: Modifier = Modifier
+) {
+    val isDark = LocalGlassSettings.current.themeMode != AppThemeMode.LIGHT
+    val primary = MaterialTheme.colorScheme.primary
+    val infinite = rememberInfiniteTransition(label = "logoShine")
+    val sweep by infinite.animateFloat(
+        initialValue = -1.4f,
+        targetValue = 2.0f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(2600, easing = FastOutSlowInEasing),
+            repeatMode = RepeatMode.Restart
+        ),
+        label = "logoSweep"
+    )
+    val glowAlpha by infinite.animateFloat(
+        initialValue = 0.30f,
+        targetValue = 0.72f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(2000, easing = FastOutSlowInEasing),
+            repeatMode = RepeatMode.Reverse
+        ),
+        label = "logoGlow"
+    )
+    val shape = RoundedCornerShape(cornerRadius)
+    val innerRadius = (cornerRadius - 4.dp).coerceAtLeast(6.dp)
+    val innerShape = RoundedCornerShape(innerRadius)
+
+    Box(
+        modifier = modifier.size(size),
+        contentAlignment = Alignment.Center
+    ) {
+        // Outer luminous shine halo (adapts to Light, Dark & AMOLED)
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .graphicsLayer { alpha = glowAlpha }
+                .shadow(
+                    elevation = if (isDark) 14.dp else 10.dp,
+                    shape = shape,
+                    ambientColor = GoldLight,
+                    spotColor = if (isDark) GoldLight else primary
+                )
+                .background(
+                    Brush.linearGradient(
+                        listOf(
+                            GoldLight.copy(alpha = if (isDark) 0.45f else 0.38f),
+                            primary.copy(alpha = if (isDark) 0.32f else 0.25f),
+                            GoldAccent.copy(alpha = if (isDark) 0.42f else 0.34f)
+                        )
+                    ),
+                    shape
+                )
+        )
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .clip(shape)
+                .background(
+                    if (isDark) Color(0xFF10203C).copy(alpha = 0.90f)
+                    else Color.White.copy(alpha = 0.92f)
+                )
+                .border(
+                    width = 1.6.dp,
+                    brush = Brush.linearGradient(
+                        listOf(GoldLight, GoldAccent, Color.White.copy(alpha = 0.9f), primary.copy(alpha = 0.7f))
+                    ),
+                    shape = shape
+                ),
+            contentAlignment = Alignment.Center
+        ) {
+            Image(
+                painter = painterResource(R.drawable.logo_notebook_mini),
+                contentDescription = "NoteBook Mini Logo",
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(4.dp)
+                    .clip(innerShape)
+            )
+            // Sweeping glossy light beam across logo on EVERY theme
+            Canvas(modifier = Modifier.fillMaxSize()) {
+                val x = sweep * this.size.width
+                drawRect(
+                    brush = Brush.linearGradient(
+                        colors = listOf(
+                            Color.Transparent,
+                            Color.White.copy(alpha = if (isDark) 0.48f else 0.62f),
+                            GoldLight.copy(alpha = if (isDark) 0.32f else 0.24f),
+                            Color.Transparent
+                        ),
+                        start = Offset(x - this.size.width * 0.45f, 0f),
+                        end = Offset(x + this.size.width * 0.20f, this.size.height)
+                    )
+                )
+            }
+        }
+    }
+}
+
+/**
+ * bKash-inspired tactile "Tap for Balance" animated sliding pill button.
+ * Tap to slide the glowing currency coin across, reveal the live balance,
+ * and auto-hide gracefully after [autoHideMs] (or tap again to hide immediately).
+ */
+@Composable
+fun BkashBalancePill(
+    isRevealed: Boolean,
+    amountText: String,
+    currencySymbol: String,
+    tapLabel: String,
+    onToggle: () -> Unit,
+    modifier: Modifier = Modifier,
+    accentColor: Color = GoldLight,
+    pillBackground: Color = Color.White.copy(alpha = 0.94f),
+    textColor: Color = DeepNavy,
+    autoHideMs: Long = 6000L
+) {
+    LaunchedEffect(isRevealed) {
+        if (isRevealed && autoHideMs > 0L) {
+            kotlinx.coroutines.delay(autoHideMs)
+            onToggle()
+        }
+    }
+
+    BoxWithConstraints(
+        modifier = modifier
+            .heightIn(min = 48.dp)
+            .clip(RoundedCornerShape(50))
+            .background(pillBackground)
+            .border(
+                width = 1.4.dp,
+                brush = Brush.horizontalGradient(listOf(accentColor, Color.White, accentColor.copy(alpha = 0.7f))),
+                shape = RoundedCornerShape(50)
+            )
+            .clickable { onToggle() }
+            .padding(horizontal = 6.dp, vertical = 5.dp),
+        contentAlignment = Alignment.CenterStart
+    ) {
+        val knobSize = 36.dp
+        val travel = (maxWidth - knobSize - 2.dp).coerceAtLeast(0.dp)
+        val knobOffset by animateDpAsState(
+            targetValue = if (isRevealed) travel else 0.dp,
+            animationSpec = spring(dampingRatio = Spring.DampingRatioMediumBouncy, stiffness = Spring.StiffnessMediumLow),
+            label = "bkashKnob"
+        )
+        val labelAlpha by animateFloatAsState(
+            targetValue = 1f,
+            animationSpec = tween(220),
+            label = "bkashLabel"
+        )
+
+        // Text slot sits centered opposite the animated sliding coin knob
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(
+                    start = if (isRevealed) 10.dp else 42.dp,
+                    end = if (isRevealed) 42.dp else 10.dp
+                )
+                .graphicsLayer { alpha = labelAlpha },
+            contentAlignment = Alignment.Center
+        ) {
+            androidx.compose.animation.AnimatedContent(
+                targetState = isRevealed,
+                label = "bkashContent"
+            ) { revealed ->
+                if (revealed) {
+                    Text(
+                        text = amountText,
+                        fontFamily = DisplayNumberFamily,
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.ExtraBold,
+                        color = textColor,
+                        maxLines = 1,
+                        overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis
+                    )
+                } else {
+                    Text(
+                        text = tapLabel,
+                        style = MaterialTheme.typography.labelLarge,
+                        fontWeight = FontWeight.ExtraBold,
+                        color = textColor,
+                        maxLines = 1,
+                        overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis
+                    )
+                }
+            }
+        }
+
+        // Animated 3D Currency Coin Knob
+        Box(
+            modifier = Modifier
+                .offset(x = knobOffset)
+                .size(knobSize)
+                .shadow(5.dp, CircleShape, ambientColor = GoldDeep, spotColor = GoldDeep)
+                .background(
+                    Brush.linearGradient(
+                        if (isRevealed) listOf(Color(0xFF34D399), Color(0xFF059669))
+                        else listOf(GoldLight, GoldDeep)
+                    ),
+                    CircleShape
+                )
+                .border(1.2.dp, Color.White.copy(alpha = 0.85f), CircleShape),
+            contentAlignment = Alignment.Center
+        ) {
+            Text(
+                text = currencySymbol.take(2),
+                fontFamily = PlusJakartaFamily,
+                fontWeight = FontWeight.Black,
+                color = if (isRevealed) Color.White else DeepNavy,
+                style = MaterialTheme.typography.titleSmall
+            )
+        }
+    }
+}
+

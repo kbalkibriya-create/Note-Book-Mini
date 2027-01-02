@@ -458,6 +458,10 @@ class FinanceRepository(
             it.linkedTransactionId?.let { tid -> db.transactionDao().deleteById(tid) }
         }
         db.loanDao().deleteLoan(loan.id)
+        val prodMap = getBakiProductsMap().toMutableMap()
+        if (prodMap.remove(loan.id) != null) {
+            saveBakiProductsMap(prodMap)
+        }
     }
 
     // --- SAVINGS MODULE (prevents double counting with ordinary expenses!) ---
@@ -549,6 +553,19 @@ class FinanceRepository(
         upsertAppSetting(
             com.example.core.RecurringExpenseCodec.SETTINGS_KEY,
             com.example.core.RecurringExpenseCodec.encode(rules)
+        )
+    }
+
+    // --- BAKI KHATA ITEMIZED PRODUCTS (stored safely in Room app_settings) ---
+    suspend fun getBakiProductsMap(): Map<Long, List<com.example.core.BakiProductItem>> {
+        val raw = db.backupAndSettingsDao().getSetting(com.example.core.BakiProductCodec.SETTINGS_KEY)?.value
+        return com.example.core.BakiProductCodec.decode(raw)
+    }
+
+    suspend fun saveBakiProductsMap(map: Map<Long, List<com.example.core.BakiProductItem>>) {
+        upsertAppSetting(
+            com.example.core.BakiProductCodec.SETTINGS_KEY,
+            com.example.core.BakiProductCodec.encode(map)
         )
     }
 
