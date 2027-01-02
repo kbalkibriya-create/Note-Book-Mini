@@ -20,6 +20,7 @@ enum class LockMode { OFF, PIN, BIOMETRIC, FACE, PIN_AND_BIOMETRIC, PIN_AND_FACE
 enum class BgStyle { GRADIENT, TEXTURE, PHOTO }
 enum class BgColorPreset { ROYAL_OCEAN, AURORA_GOLD, PEARL_FROST, SUNSET_CORAL, EMERALD_MIST, MIDNIGHT_SAPPHIRE }
 enum class BgTexturePreset { SILK_MESH, SOFT_WAVES, DOT_GRID, GLASS_LINES, AURORA_BLOOM, STAR_DUST }
+enum class BalanceCardStyle { VISA, MASTERCARD }
 
 fun LockMode.usesBiometric(): Boolean =
     this == LockMode.BIOMETRIC || this == LockMode.FACE || this == LockMode.PIN_AND_BIOMETRIC || this == LockMode.PIN_AND_FACE
@@ -63,7 +64,12 @@ data class UserSettings(
     val showCurrencyBalancesOnDashboard: Boolean = true,
     val showPendingRentOnDashboard: Boolean = true,
     val onlineRatesEnabled: Boolean = true,
-    val lastRateSyncMs: Long = 0L
+    val lastRateSyncMs: Long = 0L,
+    val balanceCardStyle: BalanceCardStyle = BalanceCardStyle.VISA,
+    val notificationSoundEnabled: Boolean = true,
+    val notificationSoundUri: String? = null, // null = system default notification sound
+    val notificationSoundName: String = "System Default",
+    val notificationVibrate: Boolean = true
 )
 
 class SettingsRepository(private val context: Context) {
@@ -102,6 +108,11 @@ class SettingsRepository(private val context: Context) {
         val SHOW_RENT = booleanPreferencesKey("show_rent")
         val ONLINE_RATES = booleanPreferencesKey("online_rates_enabled")
         val LAST_RATE_SYNC = longPreferencesKey("last_rate_sync_ms")
+        val BALANCE_CARD_STYLE = stringPreferencesKey("balance_card_style")
+        val NOTIF_SOUND_ENABLED = booleanPreferencesKey("notif_sound_enabled")
+        val NOTIF_SOUND_URI = stringPreferencesKey("notif_sound_uri")
+        val NOTIF_SOUND_NAME = stringPreferencesKey("notif_sound_name")
+        val NOTIF_VIBRATE = booleanPreferencesKey("notif_vibrate")
     }
 
     val settingsFlow: Flow<UserSettings> = context.settingsDataStore.data.map { p ->
@@ -149,7 +160,14 @@ class SettingsRepository(private val context: Context) {
             showCurrencyBalancesOnDashboard = p[Keys.SHOW_CURRENCIES] ?: true,
             showPendingRentOnDashboard = p[Keys.SHOW_RENT] ?: true,
             onlineRatesEnabled = p[Keys.ONLINE_RATES] ?: true,
-            lastRateSyncMs = p[Keys.LAST_RATE_SYNC] ?: 0L
+            lastRateSyncMs = p[Keys.LAST_RATE_SYNC] ?: 0L,
+            balanceCardStyle = runCatching {
+                BalanceCardStyle.valueOf(p[Keys.BALANCE_CARD_STYLE] ?: BalanceCardStyle.VISA.name)
+            }.getOrDefault(BalanceCardStyle.VISA),
+            notificationSoundEnabled = p[Keys.NOTIF_SOUND_ENABLED] ?: true,
+            notificationSoundUri = p[Keys.NOTIF_SOUND_URI],
+            notificationSoundName = p[Keys.NOTIF_SOUND_NAME] ?: "System Default",
+            notificationVibrate = p[Keys.NOTIF_VIBRATE] ?: true
         )
     }
 
@@ -307,6 +325,27 @@ class SettingsRepository(private val context: Context) {
 
     suspend fun setLastRateSyncMs(ms: Long) {
         context.settingsDataStore.edit { it[Keys.LAST_RATE_SYNC] = ms }
+    }
+
+    suspend fun setBalanceCardStyle(style: BalanceCardStyle) {
+        context.settingsDataStore.edit { it[Keys.BALANCE_CARD_STYLE] = style.name }
+    }
+
+    suspend fun setNotificationSoundEnabled(enabled: Boolean) {
+        context.settingsDataStore.edit { it[Keys.NOTIF_SOUND_ENABLED] = enabled }
+    }
+
+    suspend fun setNotificationSound(uri: String?, name: String) {
+        context.settingsDataStore.edit {
+            if (uri.isNullOrBlank()) it.remove(Keys.NOTIF_SOUND_URI)
+            else it[Keys.NOTIF_SOUND_URI] = uri
+            it[Keys.NOTIF_SOUND_NAME] = name.ifBlank { "System Default" }
+            it[Keys.NOTIF_SOUND_ENABLED] = true
+        }
+    }
+
+    suspend fun setNotificationVibrate(enabled: Boolean) {
+        context.settingsDataStore.edit { it[Keys.NOTIF_VIBRATE] = enabled }
     }
 
     suspend fun updateDashboardToggle(key: String, value: Boolean) {

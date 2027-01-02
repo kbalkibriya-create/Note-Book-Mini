@@ -7,7 +7,17 @@ import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.Paint
 import android.graphics.Rect
+import android.graphics.RectF
 import android.graphics.pdf.PdfDocument
+import android.net.Uri
+import android.os.Bundle
+import android.os.CancellationSignal
+import android.os.ParcelFileDescriptor
+import android.print.PageRange
+import android.print.PrintAttributes
+import android.print.PrintDocumentAdapter
+import android.print.PrintDocumentInfo
+import android.print.PrintManager
 import android.text.Layout
 import android.text.StaticLayout
 import android.text.TextPaint
@@ -21,6 +31,7 @@ import com.example.domain.CategoryBreakdown
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.io.File
+import java.io.FileInputStream
 import java.io.FileOutputStream
 
 data class ReportExportRequest(
@@ -40,9 +51,10 @@ data class ReportExportRequest(
 
 /**
  * Generates corporate-grade A4 (595 × 842 pt) offline PDF reports with embedded NoteBook Mini logo,
- * Bengali/English StaticLayout rendering, summary KPI cards, category breakdown progress bars,
- * bordered zebra-striped tables with repeated column headers across multi-page continuations,
- * and accurate "Page X of Y • HK IT LAB" footers. Also supports CSV and TXT export.
+ * Bengali/English StaticLayout rendering, summary KPI cards, vector Income-vs-Expense bar chart
+ * and Category Spending donut pie chart, category breakdown progress bars, zebra-striped multi-page
+ * tables with repeated headers, and accurate "Page X of Y • HK IT LAB" footers.
+ * Also supports direct SAF Save-to-Device, Android PrintManager printing, CSV, and TXT export.
  */
 class ReportExporter(
     private val context: Context,
@@ -50,12 +62,13 @@ class ReportExporter(
 ) {
 
     private sealed class PageBlock(val height: Float) {
+        object ChartsStrip : PageBlock(136f)
         object CategorySectionHeader : PageBlock(28f)
-        data class CategoryRow(val item: CategoryBreakdown, val maxAmountMinor: Long, val totalAmountMinor: Long) : PageBlock(26f)
-        object SpacerSmall : PageBlock(12f)
+        data class CategoryRow(val item: CategoryBreakdown, val maxAmountMinor: Long, val totalAmountMinor: Long) : PageBlock(25f)
+        object SpacerSmall : PageBlock(10f)
         object TxSectionHeader : PageBlock(28f)
         object TxTableHeader : PageBlock(22f)
-        data class TxRow(val tx: TransactionEntity, val zebraIndex: Int) : PageBlock(26f)
+        data class TxRow(val tx: TransactionEntity, val zebraIndex: Int) : PageBlock(25f)
         object EmptyTxNotice : PageBlock(30f)
     }
 
@@ -68,9 +81,13 @@ class ReportExporter(
         val contHeaderBottom = 56f
 
         val blocks = mutableListOf<PageBlock>()
+        if (req.totalIncomeMinor > 0L || req.totalExpenseMinor > 0L || req.categoryBreakdown.isNotEmpty()) {
+            blocks += PageBlock.ChartsStrip
+            blocks += PageBlock.SpacerSmall
+        }
         if (req.categoryBreakdown.isNotEmpty()) {
             blocks += PageBlock.CategorySectionHeader
-            val topCats = req.categoryBreakdown.take(18)
+            val topCats = req.categoryBreakdown.take(16)
             val maxAmt = topCats.maxOfOrNull { it.amountMinor }?.coerceAtLeast(1L) ?: 1L
             val totalAmt = req.categoryBreakdown.sumOf { it.amountMinor }.coerceAtLeast(1L)
             topCats.forEach { blocks += PageBlock.CategoryRow(it, maxAmt, totalAmt) }
@@ -87,14 +104,14 @@ class ReportExporter(
         }
 
         // Pre-paginate deterministically so footers display accurate "Page X of Y"
-        val firstPageStartY = if (req.openingMinor != null) 216f else 198f
+        val firstPageStartY = if (req.openingMinor != null) 212f else 192f
         val pages = mutableListOf<MutableList<PageBlock>>()
         var curPage = mutableListOf<PageBlock>()
         var curY = firstPageStartY
 
         for (block in blocks) {
             val needed = when (block) {
-                is PageBlock.TxSectionHeader -> block.height + 48f // keep header with table header + 1st row
+                is PageBlock.TxSectionHeader -> block.height + 48f
                 is PageBlock.CategorySectionHeader -> block.height + 26f
                 else -> block.height
             }
@@ -102,7 +119,6 @@ class ReportExporter(
                 pages.add(curPage)
                 curPage = mutableListOf()
                 curY = contHeaderBottom
-                // Repeat transaction column headers automatically on continuation pages
                 if (block is PageBlock.TxRow) {
                     curPage.add(PageBlock.TxTableHeader)
                     curY += PageBlock.TxTableHeader.height
@@ -123,6 +139,7 @@ class ReportExporter(
         val cardFillInc = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.rgb(232, 246, 238) }
         val cardFillExp = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.rgb(253, 236, 236) }
         val cardFillBal = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.rgb(232, 240, 254) }
+        val cardBgNeutral = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.rgb(248, 250, 255) }
         val cardBorderInc = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.rgb(148, 214, 174); style = Paint.Style.STROKE; strokeWidth = 0.9f }
         val cardBorderExp = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.rgb(240, 168, 168); style = Paint.Style.STROKE; strokeWidth = 0.9f }
         val cardBorderBal = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.rgb(162, 194, 244); style = Paint.Style.STROKE; strokeWidth = 0.9f }
@@ -135,7 +152,7 @@ class ReportExporter(
 
         val textDark = TextPaint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.rgb(18, 28, 48); textSize = 9.5f }
         val textDarkBold = TextPaint(textDark).apply { isFakeBoldText = true }
-        val textMuted = TextPaint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.rgb(88, 104, 130); textSize = 8.5f }
+        val textMuted = TextPaint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.rgb(88, 104, 130); textSize = 8.2f }
         val textWhiteTitle = TextPaint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.WHITE; textSize = 17f; isFakeBoldText = true }
         val textWhiteSub = TextPaint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.rgb(232, 240, 255); textSize = 9f }
         val textGold = TextPaint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.rgb(255, 215, 90); textSize = 10.5f; isFakeBoldText = true }
@@ -148,11 +165,9 @@ class ReportExporter(
         }
         val generatedStr = DateUtil.formatDate(System.currentTimeMillis(), "dd MMM yyyy", req.useBengaliDigits)
 
-        // Column widths for A4 transaction table (total = contentWidth = 531f)
         val colDateW = 70f
         val colTitleW = 276f
         val colMethodW = 82f
-        val colAmtW = contentWidth - colDateW - colTitleW - colMethodW // 103f
 
         val logoBitmap = runCatching {
             BitmapFactory.decodeResource(context.resources, R.drawable.logo_notebook_mini)
@@ -164,15 +179,13 @@ class ReportExporter(
             val page = doc.startPage(PdfDocument.PageInfo.Builder(pageWidth, pageHeight, pageNum).create())
             val canvas = page.canvas
 
-            // Subtle white A4 background + outer frame line
             canvas.drawRect(0f, 0f, pageWidth.toFloat(), pageHeight.toFloat(), whiteFill)
 
             var y: Float
             if (pageNum == 1) {
-                // Corporate A4 Masthead (Royal Blue + Gold stripe)
-                canvas.drawRect(0f, 0f, pageWidth.toFloat(), 98f, navyPaint)
+                canvas.drawRect(0f, 0f, pageWidth.toFloat(), 96f, navyPaint)
                 canvas.drawRect(0f, 0f, pageWidth.toFloat(), 20f, navyDeepPaint)
-                canvas.drawRect(0f, 94f, pageWidth.toFloat(), 98f, goldPaint)
+                canvas.drawRect(0f, 92f, pageWidth.toFloat(), 96f, goldPaint)
 
                 canvas.drawText(
                     "NOTEBOOK MINI  •  OFFICIAL A4 FINANCIAL STATEMENT",
@@ -184,42 +197,39 @@ class ReportExporter(
                 drawRightText(canvas, genLabel, pageWidth - margin, 13.5f, TextPaint(textGold).apply { textSize = 7.5f })
 
                 if (logoBitmap != null) {
-                    val dst = Rect(margin.toInt(), 28, (margin + 56).toInt(), 84)
+                    val dst = Rect(margin.toInt(), 27, (margin + 55).toInt(), 82)
                     canvas.drawBitmap(logoBitmap, null, dst, null)
                 }
 
-                val titleX = if (logoBitmap != null) margin + 68f else margin
-                canvas.drawText("NoteBook Mini", titleX, 49f, textWhiteTitle)
-                drawTextBlock(canvas, req.reportTitle, titleX, 55f, (contentWidth - 68f).toInt(), textGold, 1)
+                val titleX = if (logoBitmap != null) margin + 67f else margin
+                canvas.drawText("NoteBook Mini", titleX, 48f, textWhiteTitle)
+                drawTextBlock(canvas, req.reportTitle, titleX, 54f, (contentWidth - 68f).toInt(), textGold, 1)
                 val subLine = "${req.dateRangeLabel}  •  ${req.baseCurrency.code} (${req.baseCurrency.symbol})  •  A4 Offline Statement"
-                drawTextBlock(canvas, subLine, titleX, 72f, (contentWidth - 68f).toInt(), textWhiteSub, 1)
+                drawTextBlock(canvas, subLine, titleX, 71f, (contentWidth - 68f).toInt(), textWhiteSub, 1)
 
                 // 3-Card Summary KPI Row
-                y = 114f
+                y = 110f
                 val gap = 10f
                 val cardW = (contentWidth - gap * 2) / 3f
-                val cardH = 58f
+                val cardH = 56f
 
-                // Income KPI
                 val c1 = margin
                 canvas.drawRoundRect(c1, y, c1 + cardW, y + cardH, 8f, 8f, cardFillInc)
                 canvas.drawRoundRect(c1, y, c1 + cardW, y + cardH, 8f, 8f, cardBorderInc)
                 drawTextBlock(canvas, if (req.isBengali) "মোট আয় (Total Income)" else "TOTAL INCOME", c1 + 10f, y + 10f, (cardW - 20f).toInt(), textMuted, 1)
-                drawTextBlock(canvas, fmt(req.totalIncomeMinor), c1 + 10f, y + 29f, (cardW - 20f).toInt(), greenBold, 1)
+                drawTextBlock(canvas, fmt(req.totalIncomeMinor), c1 + 10f, y + 28f, (cardW - 20f).toInt(), greenBold, 1)
 
-                // Expense KPI
                 val c2 = c1 + cardW + gap
                 canvas.drawRoundRect(c2, y, c2 + cardW, y + cardH, 8f, 8f, cardFillExp)
                 canvas.drawRoundRect(c2, y, c2 + cardW, y + cardH, 8f, 8f, cardBorderExp)
                 drawTextBlock(canvas, if (req.isBengali) "মোট ব্যয় (Total Expense)" else "TOTAL EXPENSE", c2 + 10f, y + 10f, (cardW - 20f).toInt(), textMuted, 1)
-                drawTextBlock(canvas, fmt(req.totalExpenseMinor), c2 + 10f, y + 29f, (cardW - 20f).toInt(), redBold, 1)
+                drawTextBlock(canvas, fmt(req.totalExpenseMinor), c2 + 10f, y + 28f, (cardW - 20f).toInt(), redBold, 1)
 
-                // Net Balance KPI
                 val c3 = c2 + cardW + gap
                 canvas.drawRoundRect(c3, y, c3 + cardW, y + cardH, 8f, 8f, cardFillBal)
                 canvas.drawRoundRect(c3, y, c3 + cardW, y + cardH, 8f, 8f, cardBorderBal)
                 drawTextBlock(canvas, if (req.isBengali) "নিট ব্যালেন্স (Balance)" else "NET BALANCE", c3 + 10f, y + 10f, (cardW - 20f).toInt(), textMuted, 1)
-                drawTextBlock(canvas, fmt(req.balanceMinor), c3 + 10f, y + 29f, (cardW - 20f).toInt(), blueBold, 1)
+                drawTextBlock(canvas, fmt(req.balanceMinor), c3 + 10f, y + 28f, (cardW - 20f).toInt(), blueBold, 1)
 
                 y += cardH + 8f
                 if (req.openingMinor != null) {
@@ -230,13 +240,9 @@ class ReportExporter(
                     val opText = if (req.isBengali) "পূর্ববর্তী মাসের জের (Carry Forward): ${fmt(req.openingMinor)}"
                     else "Opening Carry Forward Balance: ${fmt(req.openingMinor)}"
                     drawTextBlock(canvas, opText, margin + 10f, y + 4f, (contentWidth - 20f).toInt(), textDarkBold, 1)
-                    y += 28f
-                } else {
-                    y += 10f
                 }
                 y = firstPageStartY
             } else {
-                // Compact continuation header strip on pages 2..N
                 canvas.drawRect(0f, 0f, pageWidth.toFloat(), 36f, navyPaint)
                 canvas.drawRect(0f, 34f, pageWidth.toFloat(), 36f, goldPaint)
                 canvas.drawText("NoteBook Mini  •  ${req.reportTitle}", margin, 22f, TextPaint(textWhiteSub).apply { textSize = 9.5f; isFakeBoldText = true })
@@ -247,6 +253,107 @@ class ReportExporter(
             // Render blocks
             for (block in pageBlocks) {
                 when (block) {
+                    PageBlock.ChartsStrip -> {
+                        val gap = 10f
+                        val halfW = (contentWidth - gap) / 2f
+                        val boxH = block.height - 4f
+
+                        // Left: Vector Income vs Expense Bar Chart Card
+                        canvas.drawRoundRect(margin, y, margin + halfW, y + boxH, 8f, 8f, cardBgNeutral)
+                        canvas.drawRoundRect(margin, y, margin + halfW, y + boxH, 8f, 8f, borderPaint)
+                        drawTextBlock(
+                            canvas,
+                            if (req.isBengali) "আয় বনাম ব্যয় (Bar Chart)" else "Income vs Expense",
+                            margin + 10f,
+                            y + 8f,
+                            (halfW - 20f).toInt(),
+                            TextPaint(textDarkBold).apply { textSize = 9.2f },
+                            1
+                        )
+                        val maxBar = maxOf(req.totalIncomeMinor, req.totalExpenseMinor, 1L).toFloat()
+                        val chartTop = y + 30f
+                        val chartBottom = y + boxH - 28f
+                        val maxBarH = (chartBottom - chartTop).coerceAtLeast(20f)
+                        val incH = (req.totalIncomeMinor / maxBar) * maxBarH
+                        val expH = (req.totalExpenseMinor / maxBar) * maxBarH
+                        val netPositive = (req.totalIncomeMinor - req.totalExpenseMinor).coerceAtLeast(0L)
+                        val netH = (netPositive / maxBar) * maxBarH
+
+                        val barW = 34f
+                        val startX = margin + (halfW - (barW * 3 + 36f)) / 2f
+                        // Baseline
+                        canvas.drawLine(margin + 14f, chartBottom, margin + halfW - 14f, chartBottom, borderPaint)
+                        // Income bar
+                        canvas.drawRoundRect(startX, chartBottom - incH, startX + barW, chartBottom, 4f, 4f, Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.rgb(22, 163, 74) })
+                        drawCenteredText(canvas, if (req.isBengali) "আয়" else "Inc", startX + barW / 2f, chartBottom + 12f, textMuted)
+                        // Expense bar
+                        val bx2 = startX + barW + 18f
+                        canvas.drawRoundRect(bx2, chartBottom - expH, bx2 + barW, chartBottom, 4f, 4f, Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.rgb(220, 38, 38) })
+                        drawCenteredText(canvas, if (req.isBengali) "ব্যয়" else "Exp", bx2 + barW / 2f, chartBottom + 12f, textMuted)
+                        // Net bar
+                        val bx3 = bx2 + barW + 18f
+                        canvas.drawRoundRect(bx3, chartBottom - netH, bx3 + barW, chartBottom, 4f, 4f, Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.rgb(21, 101, 192) })
+                        drawCenteredText(canvas, if (req.isBengali) "উদ্বৃত্ত" else "Net", bx3 + barW / 2f, chartBottom + 12f, textMuted)
+
+                        // Savings rate note
+                        val savPct = if (req.totalIncomeMinor > 0L) {
+                            (((req.totalIncomeMinor - req.totalExpenseMinor) * 100L) / req.totalIncomeMinor).toInt()
+                        } else 0
+                        val savLabel = if (req.isBengali) "সঞ্চয় হার: $savPct%" else "Savings rate: $savPct%"
+                        drawCenteredText(canvas, savLabel, margin + halfW / 2f, chartBottom + 23f, TextPaint(textDarkBold).apply { textSize = 7.6f; color = Color.rgb(10, 46, 120) })
+
+                        // Right: Vector Category Donut Pie Chart Card
+                        val rx = margin + halfW + gap
+                        canvas.drawRoundRect(rx, y, rx + halfW, y + boxH, 8f, 8f, cardBgNeutral)
+                        canvas.drawRoundRect(rx, y, rx + halfW, y + boxH, 8f, 8f, borderPaint)
+                        drawTextBlock(
+                            canvas,
+                            if (req.isBengali) "খাতভিত্তিক ব্যয় (Pie Chart)" else "Spending Breakdown",
+                            rx + 10f,
+                            y + 8f,
+                            (halfW - 20f).toInt(),
+                            TextPaint(textDarkBold).apply { textSize = 9.2f },
+                            1
+                        )
+                        val pieItems = req.categoryBreakdown.take(6)
+                        val pieTotal = pieItems.sumOf { it.amountMinor }
+                        if (pieItems.isNotEmpty() && pieTotal > 0L) {
+                            val cx = rx + 62f
+                            val cy = y + boxH / 2f + 8f
+                            val outerR = 40f
+                            val oval = RectF(cx - outerR, cy - outerR, cx + outerR, cy + outerR)
+                            var startAngle = -90f
+                            pieItems.forEach { cat ->
+                                val sweep = ((cat.amountMinor.toFloat() / pieTotal.toFloat()) * 360f).coerceAtLeast(1f)
+                                val slicePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = cat.colorHex.toInt() }
+                                canvas.drawArc(oval, startAngle, sweep, true, slicePaint)
+                                startAngle += sweep
+                            }
+                            canvas.drawCircle(cx, cy, 20f, cardBgNeutral)
+
+                            // Compact Legend beside donut
+                            var ly = y + 31f
+                            val legendX = rx + 112f
+                            val legendMaxW = (halfW - 120f).toInt()
+                            pieItems.forEach { cat ->
+                                val pct = ((cat.amountMinor * 100L) / pieTotal).toInt()
+                                canvas.drawCircle(legendX + 3.5f, ly + 5f, 3.5f, Paint(Paint.ANTI_ALIAS_FLAG).apply { color = cat.colorHex.toInt() })
+                                drawTextBlock(canvas, "${cat.categoryName} ($pct%)", legendX + 11f, ly, legendMaxW - 12, TextPaint(textDark).apply { textSize = 7.4f }, 1)
+                                ly += 14.5f
+                            }
+                        } else {
+                            drawCenteredText(
+                                canvas,
+                                if (req.isBengali) "খাতভিত্তিক ডেটা নেই" else "No category data",
+                                rx + halfW / 2f,
+                                y + boxH / 2f + 10f,
+                                textMuted
+                            )
+                        }
+
+                        y += block.height
+                    }
+
                     PageBlock.CategorySectionHeader -> {
                         canvas.drawRect(margin, y + 4f, margin + 4f, y + 18f, goldPaint)
                         val title = if (req.isBengali) "খাতভিত্তিক বিশ্লেষণ (Category Breakdown)" else "Category Breakdown"
@@ -260,12 +367,12 @@ class ReportExporter(
                         val pctInt = ((c.amountMinor * 100L) / block.totalAmountMinor).toInt().coerceIn(0, 100)
                         val labelW = contentWidth * 0.36f
                         val barX = margin + labelW + 8f
-                        val barW = contentWidth * 0.36f
+                        val barW = contentWidth * 0.34f
                         val amtX = barX + barW + 10f
 
                         drawTextBlock(canvas, c.categoryName, margin, y + 4f, labelW.toInt(), textDark, 1)
                         canvas.drawRoundRect(barX, y + 8f, barX + barW, y + 15f, 4f, 4f, trackPaint)
-                        canvas.drawRoundRect(barX, y + 8f, barX + barW * pctRatio, y + 15f, 4f, 4f, barFillPaint)
+                        canvas.drawRoundRect(barX, y + 8f, barX + barW * pctRatio, y + 15f, 4f, 4f, Paint(Paint.ANTI_ALIAS_FLAG).apply { color = c.colorHex.toInt() })
                         drawTextBlock(canvas, "${fmt(c.amountMinor)} ($pctInt%)", amtX, y + 4f, (pageWidth - margin - amtX).toInt(), textDarkBold, 1)
                         canvas.drawLine(margin, y + block.height - 2f, pageWidth - margin, y + block.height - 2f, Paint().apply { color = Color.rgb(235, 239, 246); strokeWidth = 0.5f })
                         y += block.height
@@ -304,9 +411,9 @@ class ReportExporter(
                         val dt = DateUtil.formatDate(tx.dateMs, "dd/MM/yyyy", req.useBengaliDigits)
                         val titleCat = if (tx.categoryNameSnapshot.isNotBlank()) "${tx.title} • ${tx.categoryNameSnapshot}" else tx.title
 
-                        drawTextBlock(canvas, dt, margin + 6f, y + 7f, (colDateW - 8f).toInt(), TextPaint(textMuted).apply { textSize = 8.2f }, 1)
-                        drawTextBlock(canvas, titleCat, margin + colDateW + 6f, y + 7f, (colTitleW - 10f).toInt(), TextPaint(textDark).apply { textSize = 8.6f }, 1)
-                        drawTextBlock(canvas, tx.paymentMethod.ifBlank { "-" }, margin + colDateW + colTitleW + 6f, y + 7f, (colMethodW - 10f).toInt(), TextPaint(textMuted).apply { textSize = 8.1f }, 1)
+                        drawTextBlock(canvas, dt, margin + 6f, y + 6.5f, (colDateW - 8f).toInt(), TextPaint(textMuted).apply { textSize = 8.1f }, 1)
+                        drawTextBlock(canvas, titleCat, margin + colDateW + 6f, y + 6.5f, (colTitleW - 10f).toInt(), TextPaint(textDark).apply { textSize = 8.5f }, 1)
+                        drawTextBlock(canvas, tx.paymentMethod.ifBlank { "-" }, margin + colDateW + colTitleW + 6f, y + 6.5f, (colMethodW - 10f).toInt(), TextPaint(textMuted).apply { textSize = 8f }, 1)
 
                         val amtPaint = TextPaint(
                             when (tx.type) {
@@ -314,8 +421,8 @@ class ReportExporter(
                                 "EXPENSE" -> redBold
                                 else -> blueBold
                             }
-                        ).apply { textSize = 8.9f }
-                        drawRightText(canvas, "$prefix$txAmt", pageWidth - margin - 6f, y + 16f, amtPaint)
+                        ).apply { textSize = 8.8f }
+                        drawRightText(canvas, "$prefix$txAmt", pageWidth - margin - 6f, y + 15.5f, amtPaint)
                         y += block.height
                     }
 
@@ -329,7 +436,7 @@ class ReportExporter(
 
             // Corporate A4 Footer
             canvas.drawLine(margin, pageHeight - 30f, pageWidth - margin, pageHeight - 30f, borderPaint)
-            val footerLeft = "NoteBook Mini v2.0.1  •  HK IT LAB  •  100% Offline A4 Report"
+            val footerLeft = "NoteBook Mini v2.0.1  •  HK IT LAB  •  A4 Offline Report"
             canvas.drawText(footerLeft, margin, pageHeight - 16f, TextPaint(textMuted).apply { textSize = 7.8f })
             drawRightText(
                 canvas,
@@ -348,6 +455,72 @@ class ReportExporter(
         FileOutputStream(outFile).use { doc.writeTo(it) }
         doc.close()
         outFile
+    }
+
+    /**
+     * Writes the formatted A4 PDF directly to a user-selected SAF destination Uri for offline backup.
+     */
+    suspend fun savePdfToUri(req: ReportExportRequest, targetUri: Uri): Boolean = withContext(Dispatchers.IO) {
+        val tempFile = exportPdf(req)
+        context.contentResolver.openOutputStream(targetUri)?.use { out ->
+            FileInputStream(tempFile).use { input ->
+                input.copyTo(out)
+            }
+            true
+        } ?: false
+    }
+
+    /**
+     * Opens the native Android PrintManager preview dialog so users can print or Save as PDF offline.
+     */
+    fun printPdf(activityContext: Context, pdfFile: File, jobName: String) {
+        val printManager = activityContext.getSystemService(Context.PRINT_SERVICE) as? PrintManager ?: return
+        val adapter = object : PrintDocumentAdapter() {
+            override fun onLayout(
+                oldAttributes: PrintAttributes?,
+                newAttributes: PrintAttributes?,
+                cancellationSignal: CancellationSignal?,
+                callback: LayoutResultCallback?,
+                extras: Bundle?
+            ) {
+                if (cancellationSignal?.isCanceled == true) {
+                    callback?.onLayoutCancelled()
+                    return
+                }
+                val info = PrintDocumentInfo.Builder(pdfFile.name)
+                    .setContentType(PrintDocumentInfo.CONTENT_TYPE_DOCUMENT)
+                    .setPageCount(PrintDocumentInfo.PAGE_COUNT_UNKNOWN)
+                    .build()
+                callback?.onLayoutFinished(info, true)
+            }
+
+            override fun onWrite(
+                pages: Array<out PageRange>?,
+                destination: ParcelFileDescriptor?,
+                cancellationSignal: CancellationSignal?,
+                callback: WriteResultCallback?
+            ) {
+                try {
+                    FileInputStream(pdfFile).use { input ->
+                        FileOutputStream(destination?.fileDescriptor ?: return).use { output ->
+                            input.copyTo(output)
+                        }
+                    }
+                    if (cancellationSignal?.isCanceled == true) {
+                        callback?.onWriteCancelled()
+                    } else {
+                        callback?.onWriteFinished(arrayOf(PageRange.ALL_PAGES))
+                    }
+                } catch (e: Exception) {
+                    callback?.onWriteFailed(e.message)
+                }
+            }
+        }
+        val attributes = PrintAttributes.Builder()
+            .setMediaSize(PrintAttributes.MediaSize.ISO_A4)
+            .setColorMode(PrintAttributes.COLOR_MODE_COLOR)
+            .build()
+        printManager.print(jobName, adapter, attributes)
     }
 
     suspend fun exportCsv(req: ReportExportRequest): File = withContext(Dispatchers.IO) {
@@ -439,6 +612,11 @@ class ReportExporter(
     private fun drawRightText(canvas: Canvas, text: String, rightX: Float, baselineY: Float, paint: TextPaint) {
         val w = paint.measureText(text)
         canvas.drawText(text, rightX - w, baselineY, paint)
+    }
+
+    private fun drawCenteredText(canvas: Canvas, text: String, centerX: Float, baselineY: Float, paint: TextPaint) {
+        val w = paint.measureText(text)
+        canvas.drawText(text, centerX - w / 2f, baselineY, paint)
     }
 
     private fun csvEscape(s: String): String {

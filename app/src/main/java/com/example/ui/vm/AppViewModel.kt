@@ -105,6 +105,8 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
 
     private val _isLocked = MutableStateFlow(false)
     private val _toast = MutableStateFlow<ToastBanner?>(null)
+    private val _recurringRules = MutableStateFlow<List<com.example.core.RecurringExpenseRule>>(emptyList())
+    val recurringRules: StateFlow<List<com.example.core.RecurringExpenseRule>> = _recurringRules.asStateFlow()
     private var lockCheckedOnLaunch = false
     private val alertedBudgets = mutableMapOf<String, Int>() // key: yearMonth:scope -> highest alerted level (1=warn, 2=exceeded)
 
@@ -255,6 +257,8 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                 if (s.onlineRatesEnabled && System.currentTimeMillis() - s.lastRateSyncMs > 6L * 60L * 60L * 1000L) {
                     syncLiveCurrencyRates(silent = true)
                 }
+                // Automatically generate due recurring monthly expenses (house rent, bills, custom) for current month
+                loadAndRunRecurringExpenses(silentWhenZero = true)
             }
         }
         // Automatically watch monthly budget usage and trigger warning notifications
@@ -429,6 +433,100 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    fun savePdfToUri(request: ReportExportRequest, uri: Uri, onDone: (Boolean) -> Unit) {
+        viewModelScope.launch {
+            val ok = runCatching { reportExporter.savePdfToUri(request, uri) }.getOrDefault(false)
+            onDone(ok)
+        }
+    }
+
+    fun printPdfReport(activityContext: android.content.Context, request: ReportExportRequest, jobName: String) {
+        viewModelScope.launch {
+            try {
+                val file = reportExporter.exportPdf(request)
+                reportExporter.printPdf(activityContext, file, jobName)
+            } catch (e: Exception) {
+                showToast(e.message ?: "Print failed", ToastType.WARNING)
+            }
+        }
+    }
+
+    // --- Recurring Monthly Expenses ---
+    fun loadRecurringRules() {
+        viewModelScope.launch {
+            _recurringRules.value = repo.getRecurringRules()
+        }
+    }
+
+    fun saveRecurringRule(rule: com.example.core.RecurringExpenseRule) {
+        viewModelScope.launch {
+            val isBn = settingsRepo.settingsFlow.first().language == "bn"
+            val current = repo.getRecurringRules().toMutableList()
+            val idx = current.indexOfFirst { it.id == rule.id }
+            if (idx >= 0) current[idx] = rule else current.add(0, rule)
+            repo.saveRecurringRules(current)
+            _recurringRules.value = current
+            showToast(
+                if (idx >= 0) {
+                    if (isBn) "পুনরাবৃত্ত নিয়ম আপডেট হয়েছে" else "Recurring rule updated"
+                } else {
+                    if (isBn) "পুনরাবৃত্ত নিয়ম সংরক্ষিত হয়েছে" else "Recurring rule saved"
+                },
+                if (idx >= 0) ToastType.EDITED else ToastType.SAVED
+            )
+        }
+    }
+
+    fun toggleRecurringRule(ruleId: Long, enabled: Boolean) {
+        viewModelScope.launch {
+            val updated = repo.getRecurringRules().map { if (it.id == ruleId) it.copy(enabled = enabled) else it }
+            repo.saveRecurringRules(updated)
+            _recurringRules.value = updated
+        }
+    }
+
+    fun deleteRecurringRule(ruleId: Long) {
+        viewModelScope.launch {
+            val isBn = settingsRepo.settingsFlow.first().language == "bn"
+            val updated = repo.getRecurringRules().filterNot { it.id == ruleId }
+            repo.saveRecurringRules(updated)
+            _recurringRules.value = updated
+            showToast(if (isBn) "পুনরাবৃত্ত নিয়ম মুছে ফেলা হয়েছে" else "Recurring rule deleted", ToastType.DELETED)
+        }
+    }
+
+    fun loadAndRunRecurringExpenses(
+        targetMonth: String? = null,
+        forceRuleId: Long? = null,
+        silentWhenZero: Boolean = false
+    ) {
+        viewModelScope.launch {
+            val settings = settingsRepo.settingsFlow.first()
+            val isBn = settings.language == "bn"
+            val (cy, cm) = DateUtil.currentYearMonth()
+            val monthKey = targetMonth ?: DateUtil.yearMonthKey(cy, cm)
+            val created = runCatching {
+                repo.generateDueRecurringEntries(monthKey, settings.baseCurrency, forceRuleId)
+            }.getOrDefault(0)
+            _recurringRules.value = repo.getRecurringRules()
+            if (created > 0) {
+                val title = if (isBn) "পুনরাবৃত্ত মাসিক এন্ট্রি তৈরি" else "Recurring Monthly Entries"
+                val msg = if (isBn) "$monthKey মাসের জন্য $created টি খরচ/ভাড়া/বিল স্বয়ংক্রিয়ভাবে যোগ হয়েছে।"
+                else "Auto-generated $created recurring entry/entries for $monthKey."
+                if (settings.remindersEnabled) {
+                    BudgetAlertNotifier.sendBudgetWarning(getApplication(), 90200 + monthKey.hashCode(), title, msg)
+                }
+                showToast(msg, ToastType.SAVED)
+            } else if (!silentWhenZero) {
+                showToast(
+                    if (isBn) "$monthKey মাসের সব পুনরাবৃত্ত এন্ট্রি আগেই তৈরি আছে"
+                    else "All recurring entries for $monthKey are already generated",
+                    ToastType.INFO
+                )
+            }
+        }
+    }
+
     // Settings quick wrappers (mirrored to Room app_settings for offline accounting portability)
     fun setLanguage(lang: String) = viewModelScope.launch {
         settingsRepo.setLanguage(lang)
@@ -539,6 +637,37 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
     fun setBiometric(enabled: Boolean) = viewModelScope.launch { settingsRepo.setBiometricEnabled(enabled) }
     fun setLockTimeout(sec: Int) = viewModelScope.launch { settingsRepo.setLockTimeoutSeconds(sec) }
     fun setRemindersEnabled(enabled: Boolean) = viewModelScope.launch { settingsRepo.setRemindersEnabled(enabled) }
+    fun setBalanceCardStyle(style: com.example.data.prefs.BalanceCardStyle) = viewModelScope.launch {
+        settingsRepo.setBalanceCardStyle(style)
+        repo.upsertAppSetting("balance_card_style", style.name)
+    }
+    fun setNotificationSoundEnabled(enabled: Boolean) = viewModelScope.launch {
+        settingsRepo.setNotificationSoundEnabled(enabled)
+        val updated = settingsRepo.settingsFlow.first()
+        com.example.reminder.ReminderScheduler.ensureChannel(getApplication(), updated)
+        BudgetAlertNotifier.ensureChannel(getApplication(), updated)
+    }
+    fun setNotificationSound(uri: String?, name: String) = viewModelScope.launch {
+        settingsRepo.setNotificationSound(uri, name)
+        val updated = settingsRepo.settingsFlow.first()
+        com.example.reminder.ReminderScheduler.ensureChannel(getApplication(), updated)
+        BudgetAlertNotifier.ensureChannel(getApplication(), updated)
+        com.example.reminder.NotificationSoundHelper.playPreview(getApplication(), uri)
+        val isBn = updated.language == "bn"
+        showToast(if (isBn) "নোটিফিকেশন সাউন্ড আপডেট: $name" else "Notification sound set: $name", ToastType.SAVED)
+    }
+    fun setNotificationVibrate(enabled: Boolean) = viewModelScope.launch {
+        settingsRepo.setNotificationVibrate(enabled)
+        val updated = settingsRepo.settingsFlow.first()
+        com.example.reminder.ReminderScheduler.ensureChannel(getApplication(), updated)
+        BudgetAlertNotifier.ensureChannel(getApplication(), updated)
+    }
+    fun previewNotificationSound() {
+        val st = uiState.value.settings
+        if (st.notificationSoundEnabled) {
+            com.example.reminder.NotificationSoundHelper.playPreview(getApplication(), st.notificationSoundUri)
+        }
+    }
     fun toggleDashboardCard(key: String, value: Boolean) = viewModelScope.launch { settingsRepo.updateDashboardToggle(key, value) }
 
     // Backup wrappers

@@ -194,6 +194,12 @@ class MainActivity : FragmentActivity() {
                                                 onNavigate = navigateTo,
                                                 onCycleTheme = { viewModel.cycleThemeMode() },
                                                 onTogglePrivacy = { viewModel.toggleHideBalances() },
+                                                onToggleCardStyle = {
+                                                    val next = if (state.settings.balanceCardStyle == com.example.data.prefs.BalanceCardStyle.VISA)
+                                                        com.example.data.prefs.BalanceCardStyle.MASTERCARD
+                                                    else com.example.data.prefs.BalanceCardStyle.VISA
+                                                    viewModel.setBalanceCardStyle(next)
+                                                },
                                                 onOpenExpenseMonth = { filterKey ->
                                                     expenseInitialFilter = filterKey
                                                     navigateTo(Routes.TX_LIST_EXPENSE)
@@ -319,6 +325,9 @@ class MainActivity : FragmentActivity() {
                                         }
                                         composable(Routes.BACKUP) {
                                             BackupRestoreScreen(state, viewModel) { navController.popBackStack() }
+                                        }
+                                        composable(Routes.RECURRING) {
+                                            RecurringExpensesScreen(state, viewModel) { navController.popBackStack() }
                                         }
                                     }
                                 }

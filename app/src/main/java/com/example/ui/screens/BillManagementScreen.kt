@@ -54,10 +54,7 @@ fun BillManagementScreen(
                     IconButton(onClick = {
                         val (cy, cm) = DateUtil.currentYearMonth()
                         val key = DateUtil.yearMonthKey(cy, cm)
-                        scope.launch {
-                            val count = vm.repo.generateRecurringBillsForMonth(key)
-                            vm.showToast(if (isBn) "$count টি পুনরাবৃত্ত বিল তৈরি হয়েছে" else "Generated $count recurring bill(s)")
-                        }
+                        vm.loadAndRunRecurringExpenses(key)
                     }) {
                         Icon(Icons.Filled.Autorenew, contentDescription = "Generate recurring bills")
                     }

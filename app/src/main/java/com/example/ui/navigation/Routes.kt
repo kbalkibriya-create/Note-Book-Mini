@@ -46,6 +46,7 @@ object Routes {
     const val BACKUP = "backup"
     const val LEGAL_INFO = "legal_info"
     const val APP_RULES = "app_rules"
+    const val RECURRING = "recurring_expenses"
 
     fun editTx(type: String, txId: Long = 0L, dateMs: Long = 0L) = "tx_editor/$type?txId=$txId&dateMs=$dateMs"
     fun txDetail(txId: Long) = "tx_detail/$txId"

@@ -47,6 +47,7 @@ fun HisabHubScreen(
         HubItem3D(s.expenseTitle, if (isBn) "দৈনিক ব্যয় ও কাস্টম খাত" else "Daily expenses & categories", Icons.Filled.ArrowUpward, Color(0xFFFB7185), Color(0xFFBE123C), Routes.TX_LIST_EXPENSE, "hub_expense"),
         HubItem3D(s.rentTitle, if (isBn) "ভাড়া, বকেয়া ও আংশিক পরিশোধ" else "Properties, dues & receipts", Icons.Filled.Home, RoyalBlueBright, RoyalBlue, Routes.RENT, "hub_rent"),
         HubItem3D(s.billsTitle, if (isBn) "বিদ্যুৎ, গ্যাস, পানি ও ইন্টারনেট" else "Utility & recurring bills", Icons.Filled.ReceiptLong, Color(0xFF818CF8), Color(0xFF3730A3), Routes.BILLS, "hub_bills"),
+        HubItem3D(if (isBn) "পুনরাবৃত্ত খরচ" else "Recurring", if (isBn) "অটো মাসিক ভাড়া, বিল ও খরচ" else "Auto monthly rent, bills & more", Icons.Filled.EventRepeat, Color(0xFF2DD4BF), Color(0xFF0F766E), Routes.RECURRING, "hub_recurring"),
         HubItem3D(s.marketTitle, if (isBn) "পণ্যভিত্তিক বাজার তালিকা ও হিসাব" else "Shopping lists & item pricing", Icons.Filled.ShoppingCart, Color(0xFFFB923C), Color(0xFFC2410C), Routes.MARKET, "hub_market"),
         HubItem3D(s.loansTitle, if (isBn) "পাওনা ও দেনা আলাদা হিসাব" else "Money given & borrowed", Icons.Filled.Handshake, Color(0xFFC084FC), Color(0xFF6B21A8), Routes.LOANS, "hub_loans"),
         HubItem3D(s.savingsTitle, if (isBn) "লক্ষ্য ও সঞ্চয় অগ্রগতি" else "Goals, deposits & withdraws", Icons.Filled.Savings, GoldLight, GoldDeep, Routes.SAVINGS, "hub_savings"),

@@ -539,6 +539,167 @@ class FinanceRepository(
         db.reminderDao().delete(id)
     }
 
+    // --- RECURRING MONTHLY EXPENSES (Rent, Utility Bills & Custom) ---
+    suspend fun getRecurringRules(): List<com.example.core.RecurringExpenseRule> {
+        val raw = db.backupAndSettingsDao().getSetting(com.example.core.RecurringExpenseCodec.SETTINGS_KEY)?.value
+        return com.example.core.RecurringExpenseCodec.decode(raw)
+    }
+
+    suspend fun saveRecurringRules(rules: List<com.example.core.RecurringExpenseRule>) {
+        upsertAppSetting(
+            com.example.core.RecurringExpenseCodec.SETTINGS_KEY,
+            com.example.core.RecurringExpenseCodec.encode(rules)
+        )
+    }
+
+    suspend fun generateDueRecurringEntries(
+        targetMonth: String,
+        baseCurrency: String,
+        forceRuleId: Long? = null
+    ): Int {
+        val parts = targetMonth.split("-")
+        val year = parts.getOrNull(0)?.toIntOrNull() ?: return 0
+        val month = parts.getOrNull(1)?.toIntOrNull() ?: return 0
+        val rules = getRecurringRules()
+        var createdCount = 0
+
+        val updatedRules = rules.map { rule ->
+            val shouldRun = when {
+                forceRuleId != null -> rule.id == forceRuleId
+                else -> rule.enabled && rule.lastGeneratedMonth != targetMonth
+            }
+            if (!shouldRun) return@map rule
+
+            val cal = java.util.Calendar.getInstance().apply {
+                set(java.util.Calendar.YEAR, year)
+                set(java.util.Calendar.MONTH, (month - 1).coerceIn(0, 11))
+                set(java.util.Calendar.DAY_OF_MONTH, 1)
+                val maxDay = getActualMaximum(java.util.Calendar.DAY_OF_MONTH)
+                set(java.util.Calendar.DAY_OF_MONTH, rule.dayOfMonth.coerceIn(1, maxDay))
+                set(java.util.Calendar.HOUR_OF_DAY, 9)
+                set(java.util.Calendar.MINUTE, 0)
+                set(java.util.Calendar.SECOND, 0)
+                set(java.util.Calendar.MILLISECOND, 0)
+            }
+            val dueDateMs = cal.timeInMillis
+            var generated = false
+
+            when (rule.type) {
+                com.example.core.RecurringType.RENT -> {
+                    val exists = db.rentDao().getAllOnce().any {
+                        it.billingMonth == targetMonth && it.propertyName.equals(rule.title, ignoreCase = true)
+                    }
+                    if (!exists) {
+                        val rentId = db.rentDao().insertRecord(
+                            RentRecordEntity(
+                                propertyName = rule.title,
+                                landlordName = rule.providerOrLandlord,
+                                billingMonth = targetMonth,
+                                monthlyRentMinor = rule.amountMinor,
+                                currencyCode = rule.currencyCode,
+                                dueDateMs = dueDateMs,
+                                notes = rule.note.ifBlank { "Auto-generated monthly rent" }
+                            )
+                        )
+                        if (rentId > 0L) {
+                            generated = true
+                            if (rule.autoPostTransaction) {
+                                recordRentPayment(
+                                    recordId = rentId,
+                                    amountMinor = rule.amountMinor,
+                                    paymentDateMs = dueDateMs,
+                                    isAdvance = false,
+                                    paymentMethod = "Auto",
+                                    note = "Auto-posted recurring rent ($targetMonth)",
+                                    baseCurrency = baseCurrency
+                                )
+                            }
+                        }
+                    }
+                }
+
+                com.example.core.RecurringType.BILL -> {
+                    val provider = rule.providerOrLandlord.ifBlank { rule.title }
+                    if (db.billDao().countDuplicate(rule.billType, provider, targetMonth) == 0) {
+                        val billId = db.billDao().insertBill(
+                            BillEntity(
+                                billName = rule.title,
+                                billType = rule.billType,
+                                providerName = provider,
+                                billingMonth = targetMonth,
+                                amountMinor = rule.amountMinor,
+                                currencyCode = rule.currencyCode,
+                                dueDateMs = dueDateMs,
+                                isRecurring = true,
+                                note = rule.note.ifBlank { "Auto-generated recurring bill" }
+                            )
+                        )
+                        if (billId > 0L) {
+                            generated = true
+                            if (rule.autoPostTransaction) {
+                                recordBillPayment(
+                                    billId = billId,
+                                    amountMinor = rule.amountMinor,
+                                    paymentDateMs = dueDateMs,
+                                    paymentMethod = "Auto",
+                                    note = "Auto-posted recurring bill ($targetMonth)",
+                                    baseCurrency = baseCurrency
+                                )
+                            }
+                        }
+                    }
+                }
+
+                com.example.core.RecurringType.EXPENSE -> {
+                    val mStart = DateUtil.monthStartMs(year, month)
+                    val mEnd = DateUtil.monthEndMs(year, month)
+                    val exists = db.transactionDao().getAllOnce().any {
+                        it.linkedModule == "recurring" &&
+                            it.linkedRecordId == rule.id &&
+                            it.dateMs in mStart..mEnd
+                    }
+                    if (!exists) {
+                        val tx = buildTransactionWithSnapshot(
+                            type = TxType.EXPENSE,
+                            title = "${rule.title} ($targetMonth)",
+                            amountMinor = rule.amountMinor,
+                            currencyCode = rule.currencyCode,
+                            baseCurrencyCode = baseCurrency,
+                            categoryNameSnapshot = rule.categoryName.ifBlank { "Recurring" },
+                            paymentMethod = "Auto",
+                            description = rule.note.ifBlank { "Auto-generated monthly expense" },
+                            dateMs = dueDateMs,
+                            linkedModule = "recurring",
+                            linkedRecordId = rule.id
+                        )
+                        if (db.transactionDao().insert(tx) > 0L) {
+                            generated = true
+                        }
+                    }
+                }
+            }
+
+            if (generated) {
+                createdCount++
+                rule.copy(lastGeneratedMonth = targetMonth)
+            } else if (rule.lastGeneratedMonth != targetMonth && forceRuleId == null) {
+                // Record already existed for this month; stamp so we don't re-scan needlessly.
+                rule.copy(lastGeneratedMonth = targetMonth)
+            } else {
+                rule
+            }
+        }
+
+        if (updatedRules != rules) {
+            saveRecurringRules(updatedRules)
+        }
+        // Also generate any legacy recurring BillEntity templates without duplicating.
+        if (forceRuleId == null) {
+            createdCount += generateRecurringBillsForMonth(targetMonth)
+        }
+        return createdCount
+    }
+
     // --- APP SETTINGS (Room mirror for offline portability) ---
     suspend fun upsertAppSetting(key: String, value: String) =
         db.backupAndSettingsDao().upsertSetting(AppSettingEntity(key = key, value = value, updatedAtMs = System.currentTimeMillis()))

@@ -30,5 +30,6 @@ class NoteBookMiniApp : Application() {
         container = AppContainer(this)
         ReminderScheduler.ensureChannel(this)
         BudgetAlertNotifier.ensureChannel(this)
+        ReminderScheduler.scheduleDailyRecurringCheck(this)
     }
 }

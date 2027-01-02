@@ -17,13 +17,21 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.fragment.app.FragmentActivity
+import com.example.core.BiometricAvailability
 import com.example.core.DateUtil
 import com.example.core.Money
+import com.example.core.SecurityManager
 import com.example.data.db.NoteEntity
+import com.example.data.prefs.usesFace
 import com.example.ui.components.DatePickerDialogSimple
 import com.example.ui.components.EmptyStateCard
 import com.example.ui.components.GlassCard
@@ -57,8 +65,10 @@ fun NotebookScreen(
     var selectedCategory by remember { mutableStateOf("ALL") }
     var sortBy by remember { mutableStateOf("NEWEST") } // NEWEST, OLDEST, TITLE_ASC, PINNED_FIRST
     var query by remember { mutableStateOf("") }
+    val context = LocalContext.current
     var editingNote by remember { mutableStateOf<NoteEntity?>(null) }
     var showNewEditor by remember { mutableStateOf(false) }
+    var pinUnlockTarget by remember { mutableStateOf<NoteEntity?>(null) }
 
     val availableCategories = remember(state.notes) {
         state.notes
@@ -334,7 +344,48 @@ fun NotebookScreen(
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .clickable {
-                                    if (!note.isDeleted) { editingNote = note; showNewEditor = true }
+                                    if (!note.isDeleted) {
+                                        if (note.isLocked) {
+                                            val activity = context as? FragmentActivity
+                                            val bioStatus = SecurityManager.biometricAvailability(context)
+                                            val hasPin = !state.settings.pinHash.isNullOrBlank()
+                                            when {
+                                                bioStatus == BiometricAvailability.READY && activity != null -> {
+                                                    SecurityManager.showBiometricPrompt(
+                                                        activity = activity,
+                                                        title = if (isBn) "লক করা নোট খুলুন" else "Unlock Private Note",
+                                                        subtitle = if (isBn) "ফিঙ্গারপ্রিন্ট বা ফেস দিয়ে যাচাই করুন" else "Verify with Fingerprint or Face",
+                                                        negativeText = if (hasPin) (if (isBn) "PIN ব্যবহার করুন" else "Use PIN") else s.cancel,
+                                                        preferFaceWeakAuth = state.settings.lockMode.usesFace(),
+                                                        onSuccess = {
+                                                            editingNote = note
+                                                            showNewEditor = true
+                                                        },
+                                                        onFailedAttempt = {
+                                                            vm.showToast(if (isBn) "যাচাই মেলেনি" else "Authentication failed", ToastType.WARNING)
+                                                        },
+                                                        onError = { _, err ->
+                                                            if (hasPin) pinUnlockTarget = note
+                                                            else vm.showToast(err, ToastType.WARNING)
+                                                        }
+                                                    )
+                                                }
+                                                hasPin -> {
+                                                    pinUnlockTarget = note
+                                                }
+                                                else -> {
+                                                    vm.showToast(
+                                                        if (isBn) "নোট খুলতে সেটিংসে PIN বা ফিঙ্গারপ্রিন্ট/ফেস সেট করুন"
+                                                        else "Set up Fingerprint/Face or PIN in Settings to open locked notes",
+                                                        ToastType.WARNING
+                                                    )
+                                                }
+                                            }
+                                        } else {
+                                            editingNote = note
+                                            showNewEditor = true
+                                        }
+                                    }
                                 },
                             cornerRadius = 20.dp
                         ) {
@@ -469,6 +520,45 @@ fun NotebookScreen(
             initialMs = customEndMs,
             onSelected = { customEndMs = it },
             onDismiss = { showEndPicker = false }
+        )
+    }
+
+    pinUnlockTarget?.let { lockedNote ->
+        var enteredPin by remember(lockedNote.id) { mutableStateOf("") }
+        var pinErr by remember(lockedNote.id) { mutableStateOf(false) }
+        AlertDialog(
+            onDismissRequest = { pinUnlockTarget = null },
+            shape = RoundedCornerShape(22.dp),
+            title = { Text(if (isBn) "প্রাইভেট নোটের PIN দিন" else "Enter PIN to Unlock Note", fontWeight = FontWeight.Bold) },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedTextField(
+                        value = enteredPin,
+                        onValueChange = { if (it.length <= 4 && it.all(Char::isDigit)) { enteredPin = it; pinErr = false } },
+                        label = { Text("4-Digit PIN") },
+                        visualTransformation = PasswordVisualTransformation(),
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.NumberPassword),
+                        isError = pinErr,
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    if (pinErr) {
+                        Text(if (isBn) "ভুল PIN!" else "Incorrect PIN!", color = fc.expense, style = MaterialTheme.typography.labelSmall)
+                    }
+                }
+            },
+            confirmButton = {
+                Button(onClick = {
+                    if (SecurityManager.verifyPin(enteredPin, state.settings.pinHash, state.settings.pinSalt)) {
+                        pinUnlockTarget = null
+                        editingNote = lockedNote
+                        showNewEditor = true
+                    } else {
+                        pinErr = true
+                    }
+                }) { Text(if (isBn) "খুলুন" else "Unlock") }
+            },
+            dismissButton = { TextButton(onClick = { pinUnlockTarget = null }) { Text(s.cancel) } }
         )
     }
 

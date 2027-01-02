@@ -412,6 +412,9 @@ interface BackupAndSettingsDao {
     @Query("SELECT * FROM app_settings")
     suspend fun getAllSettingsOnce(): List<AppSettingEntity>
 
+    @Query("SELECT * FROM app_settings WHERE `key` = :key LIMIT 1")
+    suspend fun getSetting(key: String): AppSettingEntity?
+
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun upsertSetting(setting: AppSettingEntity)
 }

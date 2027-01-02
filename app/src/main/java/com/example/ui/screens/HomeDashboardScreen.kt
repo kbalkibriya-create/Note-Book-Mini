@@ -3,6 +3,7 @@ package com.example.ui.screens
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.*
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -21,12 +22,17 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -38,6 +44,7 @@ import com.example.core.Money
 import com.example.data.db.TransactionEntity
 import com.example.data.db.TxType
 import com.example.data.prefs.AppThemeMode
+import com.example.data.prefs.BalanceCardStyle
 import com.example.domain.AccountingEngine
 import com.example.ui.components.*
 import com.example.ui.i18n.LocalStrings
@@ -51,6 +58,7 @@ fun HomeDashboardScreen(
     onNavigate: (String) -> Unit,
     onCycleTheme: () -> Unit,
     onTogglePrivacy: () -> Unit,
+    onToggleCardStyle: () -> Unit = {},
     onOpenExpenseMonth: (String) -> Unit = { onNavigate(Routes.TX_LIST_EXPENSE) },
     onDeleteTx: ((Long) -> Unit)? = null,
     modifier: Modifier = Modifier
@@ -242,102 +250,240 @@ fun HomeDashboardScreen(
                     else -> Color(0xFFFF8A80)
                 }
 
+                // Metallic VISA / Mastercard Branded Balance Card (Name: NoteBook Mini)
+                val isMastercard = settings.balanceCardStyle == BalanceCardStyle.MASTERCARD
+                val cardGradient = when {
+                    isMastercard && settings.themeMode == AppThemeMode.AMOLED -> listOf(
+                        Color(0xFF0A0A0D), Color(0xFF1F161B), Color(0xFF2D1714)
+                    )
+                    isMastercard -> listOf(
+                        Color(0xFF16181F), Color(0xFF252834), Color(0xFF3A1F24)
+                    )
+                    settings.themeMode == AppThemeMode.AMOLED -> listOf(
+                        Color(0xFF071122), Color(0xFF0E234E), Color(0xFF183A76)
+                    )
+                    else -> listOf(
+                        fc.navyDeep,
+                        RoyalBlue,
+                        Color(0xFF1D66D4)
+                    )
+                }
+                val cardBorderColors = if (isMastercard) {
+                    listOf(Color(0xFFFFB74D).copy(alpha = 0.72f), Color(0xFFEF5350).copy(alpha = 0.55f), Color.White.copy(alpha = 0.16f))
+                } else {
+                    listOf(Color.White.copy(alpha = 0.68f), GoldLight.copy(alpha = 0.78f), Color.White.copy(alpha = 0.16f))
+                }
+
                 Box(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .clip(RoundedCornerShape(28.dp))
-                        .background(
-                            Brush.linearGradient(
-                                colors = if (settings.themeMode == AppThemeMode.AMOLED) {
-                                    listOf(Color(0xFF0A1428), Color(0xFF0F2654), Color(0xFF1A3A73))
-                                } else {
-                                    listOf(
-                                        fc.navyDeep.copy(alpha = 0.92f),
-                                        RoyalBlue.copy(alpha = 0.90f),
-                                        Color(0xFF1A60CC).copy(alpha = 0.88f)
-                                    )
-                                }
-                            )
-                        )
+                        .clip(RoundedCornerShape(26.dp))
+                        .background(Brush.linearGradient(colors = cardGradient))
                         .border(
                             width = 1.4.dp,
-                            brush = Brush.linearGradient(
-                                listOf(Color.White.copy(alpha = 0.62f), GoldLight.copy(alpha = 0.72f), Color.White.copy(alpha = 0.14f))
-                            ),
-                            shape = RoundedCornerShape(28.dp)
+                            brush = Brush.linearGradient(cardBorderColors),
+                            shape = RoundedCornerShape(26.dp)
                         )
-                        .padding(20.dp)
                 ) {
-                    Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    // Subtle metallic holographic sheen arcs
+                    Canvas(modifier = Modifier.matchParentSize()) {
+                        drawCircle(
+                            color = (if (isMastercard) Color(0xFFEB001B) else Color(0xFF60A5FA)).copy(alpha = 0.16f),
+                            radius = size.minDimension * 0.85f,
+                            center = Offset(size.width * 0.92f, size.height * 0.10f)
+                        )
+                        drawCircle(
+                            color = (if (isMastercard) Color(0xFFF79E1B) else GoldLight).copy(alpha = 0.12f),
+                            radius = size.minDimension * 0.65f,
+                            center = Offset(size.width * 0.08f, size.height * 0.96f)
+                        )
+                        drawArc(
+                            color = Color.White.copy(alpha = 0.09f),
+                            startAngle = -35f,
+                            sweepAngle = 140f,
+                            useCenter = false,
+                            topLeft = Offset(-size.width * 0.15f, -size.height * 0.45f),
+                            size = Size(size.width * 1.15f, size.height * 1.35f),
+                            style = Stroke(width = 2.5f)
+                        )
+                    }
+
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 20.dp, vertical = 18.dp),
+                        verticalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        // Top Row: App Brand Name ("NoteBook Mini") + Tappable VISA / Mastercard Emblem
                         Row(
                             modifier = Modifier.fillMaxWidth(),
                             horizontalArrangement = Arrangement.SpaceBetween,
                             verticalAlignment = Alignment.CenterVertically
                         ) {
-                            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                                Text(
-                                    text = s.availableBalance,
-                                    style = MaterialTheme.typography.labelLarge,
-                                    color = GoldLight,
-                                    fontWeight = FontWeight.SemiBold
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                // Realistic Metallic Gold EMV Chip
+                                Canvas(modifier = Modifier.size(width = 36.dp, height = 26.dp)) {
+                                    drawRoundRect(
+                                        brush = Brush.linearGradient(listOf(Color(0xFFFFE57F), Color(0xFFD4A017), Color(0xFFFFF1A8))),
+                                        cornerRadius = CornerRadius(6f, 6f)
+                                    )
+                                    drawRoundRect(
+                                        color = Color(0xFF8C6200).copy(alpha = 0.55f),
+                                        cornerRadius = CornerRadius(6f, 6f),
+                                        style = Stroke(width = 1.4f)
+                                    )
+                                    drawLine(Color(0xFF8C6200).copy(alpha = 0.5f), Offset(0f, size.height * 0.35f), Offset(size.width, size.height * 0.35f), 1.1f)
+                                    drawLine(Color(0xFF8C6200).copy(alpha = 0.5f), Offset(0f, size.height * 0.65f), Offset(size.width, size.height * 0.65f), 1.1f)
+                                    drawLine(Color(0xFF8C6200).copy(alpha = 0.5f), Offset(size.width * 0.34f, 0f), Offset(size.width * 0.34f, size.height), 1.1f)
+                                    drawLine(Color(0xFF8C6200).copy(alpha = 0.5f), Offset(size.width * 0.66f, 0f), Offset(size.width * 0.66f, size.height), 1.1f)
+                                }
+                                Icon(
+                                    imageVector = Icons.Filled.Wifi,
+                                    contentDescription = "Contactless",
+                                    tint = Color.White.copy(alpha = 0.72f),
+                                    modifier = Modifier
+                                        .size(18.dp)
+                                        .graphicsLayer { rotationZ = 90f }
                                 )
-                                IconButton(
-                                    onClick = onTogglePrivacy,
-                                    modifier = Modifier.testTag("balance_privacy_toggle")
-                                ) {
-                                    Icon(
-                                        imageVector = if (hideBal) Icons.Filled.VisibilityOff else Icons.Filled.Visibility,
-                                        contentDescription = if (isBn) "ব্যালেন্স লুকান/দেখান" else "Hide/Show Balance",
-                                        tint = Color.White.copy(alpha = 0.82f),
-                                        modifier = Modifier.size(19.dp)
+                                Column {
+                                    Text(
+                                        text = "NoteBook Mini",
+                                        fontFamily = PlusJakartaFamily,
+                                        style = MaterialTheme.typography.titleSmall,
+                                        fontWeight = FontWeight.ExtraBold,
+                                        color = Color.White
+                                    )
+                                    Text(
+                                        text = if (isMastercard) "MASTERCARD PLATINUM" else "VISA SIGNATURE",
+                                        style = MaterialTheme.typography.labelSmall.copy(fontSize = 8.5.sp, letterSpacing = 1.sp),
+                                        color = GoldLight.copy(alpha = 0.9f),
+                                        fontWeight = FontWeight.Bold
                                     )
                                 }
                             }
+
+                            // Tappable Network Badge (switches VISA ↔ Mastercard!)
                             Surface(
-                                shape = RoundedCornerShape(50),
-                                color = Color.White.copy(alpha = 0.16f),
-                                border = BorderStroke(1.dp, healthColor.copy(alpha = 0.55f)),
-                                modifier = Modifier.clickable { onNavigate(Routes.CURRENCY) }
+                                shape = RoundedCornerShape(12.dp),
+                                color = Color.White.copy(alpha = 0.12f),
+                                border = BorderStroke(1.dp, Color.White.copy(alpha = 0.28f)),
+                                modifier = Modifier
+                                    .minimumInteractiveComponentSize()
+                                    .clip(RoundedCornerShape(12.dp))
+                                    .clickable { onToggleCardStyle() }
+                                    .testTag("balance_card_network_toggle")
                             ) {
-                                Text(
-                                    text = "${baseCur.flagEmoji} $healthLabel",
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = healthColor,
-                                    fontWeight = FontWeight.Bold,
-                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
-                                )
+                                Box(
+                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    if (isMastercard) {
+                                        Row(verticalAlignment = Alignment.CenterVertically) {
+                                            Box(
+                                                modifier = Modifier
+                                                    .size(20.dp)
+                                                    .background(Color(0xFFEB001B), CircleShape)
+                                            )
+                                            Box(
+                                                modifier = Modifier
+                                                    .offset(x = (-7).dp)
+                                                    .size(20.dp)
+                                                    .background(Color(0xFFF79E1B).copy(alpha = 0.92f), CircleShape)
+                                            )
+                                        }
+                                    } else {
+                                        Text(
+                                            text = "VISA",
+                                            fontFamily = PlusJakartaFamily,
+                                            fontStyle = FontStyle.Italic,
+                                            fontWeight = FontWeight.Black,
+                                            fontSize = 18.sp,
+                                            letterSpacing = 1.2.sp,
+                                            color = Color.White
+                                        )
+                                    }
+                                }
                             }
                         }
 
+                        // Balance Tap Zone (Tap to Show / Hide Balance)
                         Column(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .clip(RoundedCornerShape(16.dp))
+                                .clip(RoundedCornerShape(14.dp))
                                 .clickable { onTogglePrivacy() }
                                 .testTag("dashboard_balance_tap_zone")
                                 .padding(vertical = 2.dp)
                         ) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                                    Text(
+                                        text = s.availableBalance.uppercase(),
+                                        style = MaterialTheme.typography.labelSmall.copy(letterSpacing = 0.9.sp),
+                                        color = GoldLight,
+                                        fontWeight = FontWeight.Bold
+                                    )
+                                    Icon(
+                                        imageVector = if (hideBal) Icons.Filled.VisibilityOff else Icons.Filled.Visibility,
+                                        contentDescription = if (isBn) "ব্যালেন্স লুকান/দেখান" else "Hide/Show Balance",
+                                        tint = Color.White.copy(alpha = 0.80f),
+                                        modifier = Modifier.size(16.dp)
+                                    )
+                                }
+                                Surface(
+                                    shape = RoundedCornerShape(50),
+                                    color = Color.White.copy(alpha = 0.14f),
+                                    border = BorderStroke(0.8.dp, healthColor.copy(alpha = 0.6f)),
+                                    modifier = Modifier.clickable { onNavigate(Routes.CURRENCY) }
+                                ) {
+                                    Text(
+                                        text = "${baseCur.flagEmoji} ${baseCur.code} • $healthLabel",
+                                        style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp),
+                                        color = healthColor,
+                                        fontWeight = FontWeight.Bold,
+                                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+                                    )
+                                }
+                            }
                             Text(
                                 text = fmt(m?.availableBalanceMinor ?: 0L),
                                 fontFamily = if (bnDigits && !hideBal) HindSiliguriFamily else DisplayNumberFamily,
-                                fontSize = 33.sp,
+                                fontSize = 31.sp,
                                 fontWeight = FontWeight.ExtraBold,
                                 color = Color.White,
                                 modifier = Modifier.testTag("dashboard_available_balance")
                             )
-                            Text(
-                                text = if (hideBal) {
-                                    if (isBn) "ব্যালেন্স দেখতে এখানে ট্যাপ করুন" else "Tap to show balance"
-                                } else {
-                                    if (isBn) "ব্যালেন্স লুকাতে এখানে ট্যাপ করুন" else "Tap to hide balance"
-                                },
-                                style = MaterialTheme.typography.labelSmall,
-                                color = Color.White.copy(alpha = 0.72f)
-                            )
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Text(
+                                    text = "••••  ••••  ••••  2027",
+                                    fontFamily = DisplayNumberFamily,
+                                    fontSize = 13.sp,
+                                    letterSpacing = 1.6.sp,
+                                    color = Color.White.copy(alpha = 0.82f),
+                                    fontWeight = FontWeight.Medium
+                                )
+                                Text(
+                                    text = "VALID THRU 12/30",
+                                    style = MaterialTheme.typography.labelSmall.copy(fontSize = 8.5.sp, letterSpacing = 0.8.sp),
+                                    color = Color.White.copy(alpha = 0.72f),
+                                    fontWeight = FontWeight.SemiBold
+                                )
+                            }
                         }
 
                         // Live Income − Expense Visual Ratio Bar
-                        Column(verticalArrangement = Arrangement.spacedBy(5.dp)) {
+                        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                             Row(
                                 modifier = Modifier.fillMaxWidth(),
                                 horizontalArrangement = Arrangement.SpaceBetween
@@ -360,7 +506,7 @@ fun HomeDashboardScreen(
                             Box(
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .height(7.dp)
+                                    .height(6.dp)
                                     .clip(RoundedCornerShape(50))
                                     .background(Color.White.copy(alpha = 0.20f))
                             ) {
@@ -404,7 +550,7 @@ fun HomeDashboardScreen(
                             Box(
                                 modifier = Modifier
                                     .width(1.dp)
-                                    .height(42.dp)
+                                    .height(40.dp)
                                     .background(Color.White.copy(alpha = 0.22f))
                             )
                             HeroMiniMetric(
