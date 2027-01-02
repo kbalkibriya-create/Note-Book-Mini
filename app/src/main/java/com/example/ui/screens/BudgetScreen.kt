@@ -126,6 +126,50 @@ fun BudgetScreen(
                 contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 104.dp),
                 verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
+                item {
+                    GlassCard(modifier = Modifier.fillMaxWidth(), cornerRadius = 20.dp) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth().padding(14.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            Icon3DBadge(
+                                icon = Icons.Filled.NotificationsActive,
+                                topColor = GoldLight,
+                                bottomColor = GoldDeep,
+                                size = 38.dp,
+                                iconSize = 19.dp,
+                                cornerRadius = 12.dp
+                            )
+                            Column(Modifier.weight(1f)) {
+                                Text(
+                                    if (isBn) "অফলাইন বাজেট অ্যালার্ট সক্রিয়" else "Offline Budget Alerts Active",
+                                    style = MaterialTheme.typography.titleSmall,
+                                    fontWeight = FontWeight.Bold
+                                )
+                                Text(
+                                    if (isBn) "খরচ সীমা ছুঁলেই স্বয়ংক্রিয় নোটিফিকেশন পাবেন।" else "Triggers instant local warning when crossed.",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                            TextButton(
+                                onClick = {
+                                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+                                        ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
+                                    ) {
+                                        notifLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+                                    } else {
+                                        vm.sendBudgetTestAlert()
+                                    }
+                                },
+                                modifier = Modifier.testTag("budget_test_alert_btn")
+                            ) {
+                                Text(if (isBn) "টেস্ট" else "Test", fontWeight = FontWeight.Bold)
+                            }
+                        }
+                    }
+                }
                 items(monthBudgets, key = { it.id }) { b ->
                     val spent = when (b.scopeKey) {
                         "OVERALL" -> summary.expenseMinor
@@ -307,6 +351,7 @@ fun BudgetScreen(
                                 warningPercent = warnPercent
                             )
                         )
+                        vm.recheckBudgetAlerts(monthKey, selectedScope.first)
                         vm.showToast(
                             if (e == null) (if (isBn) "বাজেট সংরক্ষিত হয়েছে" else "Budget saved")
                             else (if (isBn) "বাজেট আপডেট হয়েছে" else "Budget updated"),

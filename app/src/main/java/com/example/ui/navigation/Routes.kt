@@ -5,16 +5,19 @@ import androidx.compose.material.icons.filled.AccountBalanceWallet
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Assessment
 import androidx.compose.material.icons.filled.Home
+import androidx.compose.material.icons.filled.MenuBook
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.outlined.AccountBalanceWallet
 import androidx.compose.material.icons.outlined.Assessment
 import androidx.compose.material.icons.outlined.Home
+import androidx.compose.material.icons.outlined.MenuBook
 import androidx.compose.material.icons.outlined.Settings
 import androidx.compose.ui.graphics.vector.ImageVector
 
 object Routes {
     const val SPLASH = "splash"
     const val HOME = "home"
+    const val BAKI = "baki_khata"
     const val HISAB = "hisab"
     const val REPORTS = "reports"
     const val SETTINGS = "settings"
@@ -54,8 +57,9 @@ enum class BottomNavTab(
     val unselectedIcon: ImageVector
 ) {
     HOME(Routes.HOME, Icons.Filled.Home, Icons.Outlined.Home),
-    HISAB(Routes.HISAB, Icons.Filled.AccountBalanceWallet, Icons.Outlined.AccountBalanceWallet),
+    BAKI(Routes.BAKI, Icons.Filled.MenuBook, Icons.Outlined.MenuBook),
     ADD("__add__", Icons.Filled.Add, Icons.Filled.Add),
+    HISAB(Routes.HISAB, Icons.Filled.AccountBalanceWallet, Icons.Outlined.AccountBalanceWallet),
     REPORTS(Routes.REPORTS, Icons.Filled.Assessment, Icons.Outlined.Assessment),
     SETTINGS(Routes.SETTINGS, Icons.Filled.Settings, Icons.Outlined.Settings)
 }

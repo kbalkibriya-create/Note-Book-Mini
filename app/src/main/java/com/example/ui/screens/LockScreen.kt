@@ -38,6 +38,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.fragment.app.FragmentActivity
 import com.example.R
+import com.example.core.BiometricAvailability
 import com.example.core.SecurityManager
 import com.example.data.prefs.*
 import com.example.ui.components.AnimatedBiometricScanner
@@ -67,7 +68,10 @@ fun LockScreen(
     val scope = rememberCoroutineScope()
     val activity = context as? FragmentActivity
 
-    val bioAvailable = remember(activity) { activity != null && SecurityManager.isBiometricAvailable(activity) }
+    val bioStatus = remember(activity) {
+        if (activity != null) SecurityManager.biometricAvailability(activity) else BiometricAvailability.UNAVAILABLE
+    }
+    val bioAvailable = bioStatus == BiometricAvailability.READY
     val faceMode = lockMode.usesFace()
     val maxTries = maxAttempts.coerceIn(4, 5)
 
@@ -286,14 +290,33 @@ fun LockScreen(
                                 ) {
                                     Icon(Icons.Filled.Fingerprint, contentDescription = null)
                                     Spacer(Modifier.width(8.dp))
-                                    Text(if (faceMode) (if (s.isBn) "ফেস আনলক শুরু করুন" else "Scan Face") else (if (s.isBn) "বায়োমেট্রিক আনলক" else "Unlock with Biometric"), fontWeight = FontWeight.Bold)
+                                    Text(
+                                        if (faceMode) (if (s.isBn) "ফেস আনলক শুরু করুন" else "Scan Face")
+                                        else (if (s.isBn) "বায়োমেট্রিক আনলক" else "Unlock with Biometric"),
+                                        fontWeight = FontWeight.Bold
+                                    )
                                 }
-                            } else if (!canUsePin) {
-                                OutlinedButton(
-                                    onClick = onBiometricSuccess,
-                                    modifier = Modifier.fillMaxWidth().height(48.dp)
-                                ) {
-                                    Text(if (s.isBn) "চালিয়ে যান" else "Continue")
+                            } else {
+                                Text(
+                                    text = when (bioStatus) {
+                                        BiometricAvailability.NONE_ENROLLED ->
+                                            if (s.isBn) "ডিভাইসে কোনো ফিঙ্গারপ্রিন্ট বা ফেস লক যোগ করা হয়নি।" else "No Fingerprint or Face Lock enrolled on this device."
+                                        BiometricAvailability.NO_HARDWARE ->
+                                            if (s.isBn) "এই ডিভাইসে বায়োমেট্রিক সেন্সর নেই।" else "No biometric hardware detected on this device."
+                                        else ->
+                                            if (s.isBn) "বায়োমেট্রিক এখন ব্যবহার করা যাচ্ছে না।" else "Biometric authentication is currently unavailable."
+                                    },
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.error,
+                                    textAlign = TextAlign.Center
+                                )
+                                if (bioStatus == BiometricAvailability.NONE_ENROLLED) {
+                                    OutlinedButton(
+                                        onClick = { SecurityManager.openEnrollmentSettings(context) },
+                                        modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)
+                                    ) {
+                                        Text(if (s.isBn) "ডিভাইস সিকিউরিটি সেটিংস খুলুন" else "Open Security Settings")
+                                    }
                                 }
                             }
                             if (canUsePin) {

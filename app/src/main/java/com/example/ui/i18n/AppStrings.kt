@@ -11,6 +11,7 @@ data class AppStrings(
     val taglineBottom: String = if (isBn) "আপনার টাকা, আপনার হিসাব — সবসময়, সবখানে!" else "Your money, your accounts — anytime, anywhere!",
     // Bottom Nav
     val navHome: String = if (isBn) "হোম" else "Home",
+    val navBaki: String = if (isBn) "বাকি খাতা" else "Baki",
     val navHisab: String = if (isBn) "হিসাব" else "Hisab",
     val navAdd: String = if (isBn) "যোগ করুন" else "Add",
     val navReports: String = if (isBn) "রিপোর্ট" else "Reports",

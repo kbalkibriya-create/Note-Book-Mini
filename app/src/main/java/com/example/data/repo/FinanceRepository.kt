@@ -413,6 +413,8 @@ class FinanceRepository(
             loanId
         }
 
+    suspend fun updateLoan(loan: LoanEntity) = db.loanDao().updateLoan(loan)
+
     suspend fun recordLoanPayment(
         loanId: Long,
         amountMinor: Long,

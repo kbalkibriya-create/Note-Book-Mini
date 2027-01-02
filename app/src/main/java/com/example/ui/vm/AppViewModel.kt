@@ -312,6 +312,25 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    fun recheckBudgetAlerts(yearMonth: String, scopeKey: String) {
+        alertedBudgets.remove("$yearMonth:$scopeKey")
+        viewModelScope.launch {
+            // Brief delay lets Room flow emit the updated budget
+            kotlinx.coroutines.delay(180)
+            checkBudgetThresholds(uiState.value)
+        }
+    }
+
+    fun sendBudgetTestAlert() = viewModelScope.launch {
+        val st = uiState.value
+        val isBn = st.settings.language == "bn"
+        val title = if (isBn) "বাজেট সতর্কতা (টেস্ট)" else "Budget Warning (Test)"
+        val msg = if (isBn) "মাসিক খরচের সীমা অতিক্রম করলে আপনি ঠিক এভাবেই অফলাইন পুশ নোটিফিকেশন পাবেন।"
+        else "This is how you'll receive offline push warnings when monthly expenses exceed your threshold."
+        BudgetAlertNotifier.sendBudgetWarning(getApplication(), 90101, title, msg)
+        showToast(if (isBn) "বাজেট টেস্ট নোটিফিকেশন পাঠানো হয়েছে" else "Budget test alert sent", ToastType.WARNING)
+    }
+
     fun onAppBackgrounded() {
         viewModelScope.launch {
             settingsRepo.setLastBackgroundAtMs(System.currentTimeMillis())

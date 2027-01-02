@@ -1,8 +1,15 @@
 package com.example.ui.screens
 
+import android.Manifest
+import android.content.pm.PackageManager
+import android.os.Build
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.core.content.ContextCompat
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -31,6 +38,7 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
 import coil.compose.AsyncImage
+import com.example.core.BiometricAvailability
 import com.example.core.DateUtil
 import com.example.core.SecurityManager
 import com.example.data.prefs.*
@@ -60,7 +68,33 @@ fun SettingsScreen(
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val set = state.settings
-    val bioAvail = remember { SecurityManager.isBiometricAvailable(context) }
+    val lifecycleOwner = LocalLifecycleOwner.current
+    var bioStatus by remember(context) { mutableStateOf(SecurityManager.biometricAvailability(context)) }
+    val hasFaceHw = remember(context) { SecurityManager.hasFaceHardware(context) }
+    val bioAvail = bioStatus == BiometricAvailability.READY
+
+    DisposableEffect(lifecycleOwner, context) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME) {
+                bioStatus = SecurityManager.biometricAvailability(context)
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
+
+    val notifPermissionLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.RequestPermission()
+    ) { granted ->
+        if (granted) {
+            vm.sendBudgetTestAlert()
+        } else {
+            vm.showToast(
+                if (isBn) "নোটিফিকেশন অনুমতি দেওয়া হয়নি" else "Notification permission denied",
+                ToastType.WARNING
+            )
+        }
+    }
 
     var showPinDialog by remember { mutableStateOf(false) }
     var pendingLockModeAfterPin by remember { mutableStateOf<LockMode?>(null) }
@@ -421,13 +455,45 @@ fun SettingsScreen(
                                                     } else vm.setLockMode(LockMode.PIN)
                                                 }
                                                 LockMode.BIOMETRIC, LockMode.FACE -> {
-                                                    if (!bioAvail) {
-                                                        vm.showToast(if (isBn) "এই ডিভাইসে বায়োমেট্রিক/ফেস সক্রিয় নেই" else "Biometric/Face not enrolled on this device")
-                                                    } else vm.setLockMode(mode)
+                                                    val currentBio = SecurityManager.biometricAvailability(context)
+                                                    bioStatus = currentBio
+                                                    when (currentBio) {
+                                                        BiometricAvailability.READY -> vm.setLockMode(mode)
+                                                        BiometricAvailability.NONE_ENROLLED -> {
+                                                            vm.showToast(
+                                                                if (isBn) "ডিভাইস সেটিংসে ফিঙ্গারপ্রিন্ট/ফেস যোগ করুন"
+                                                                else "Enroll fingerprint/face in device Settings first",
+                                                                ToastType.WARNING
+                                                            )
+                                                        }
+                                                        BiometricAvailability.NO_HARDWARE -> {
+                                                            vm.showToast(
+                                                                if (isBn) "এই ডিভাইসে বায়োমেট্রিক হার্ডওয়্যার নেই"
+                                                                else "No biometric hardware on this device",
+                                                                ToastType.WARNING
+                                                            )
+                                                        }
+                                                        BiometricAvailability.UNAVAILABLE -> {
+                                                            vm.showToast(
+                                                                if (isBn) "বায়োমেট্রিক এখন উপলব্ধ নয়"
+                                                                else "Biometric sensor currently unavailable",
+                                                                ToastType.WARNING
+                                                            )
+                                                        }
+                                                    }
                                                 }
                                                 LockMode.PIN_AND_BIOMETRIC, LockMode.PIN_AND_FACE -> {
-                                                    if (!bioAvail) {
-                                                        vm.showToast(if (isBn) "এই ডিভাইসে বায়োমেট্রিক/ফেস সক্রিয় নেই" else "Biometric/Face not enrolled on this device")
+                                                    val currentBio = SecurityManager.biometricAvailability(context)
+                                                    bioStatus = currentBio
+                                                    if (currentBio != BiometricAvailability.READY) {
+                                                        vm.showToast(
+                                                            when (currentBio) {
+                                                                BiometricAvailability.NONE_ENROLLED -> if (isBn) "ডিভাইস সেটিংসে ফিঙ্গারপ্রিন্ট/ফেস যোগ করুন" else "Enroll fingerprint/face in device Settings first"
+                                                                BiometricAvailability.NO_HARDWARE -> if (isBn) "এই ডিভাইসে বায়োমেট্রিক হার্ডওয়্যার নেই" else "No biometric hardware on this device"
+                                                                else -> if (isBn) "বায়োমেট্রিক এখন উপলব্ধ নয়" else "Biometric sensor currently unavailable"
+                                                            },
+                                                            ToastType.WARNING
+                                                        )
                                                     } else if (!hasPin) {
                                                         pendingLockModeAfterPin = mode
                                                         showPinDialog = true
@@ -457,6 +523,61 @@ fun SettingsScreen(
                                             color = if (selected) Color.White else MaterialTheme.colorScheme.onSurface
                                         )
                                     }
+                                }
+                            }
+                        }
+                    }
+
+                    val statusColor = when (bioStatus) {
+                        BiometricAvailability.READY -> fc.income
+                        BiometricAvailability.NONE_ENROLLED -> fc.warning
+                        else -> fc.expense
+                    }
+                    Surface(
+                        modifier = Modifier.fillMaxWidth().testTag("bio_hardware_status_banner"),
+                        shape = RoundedCornerShape(14.dp),
+                        color = statusColor.copy(alpha = 0.12f),
+                        border = BorderStroke(1.dp, statusColor.copy(alpha = 0.35f))
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 10.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            Icon(
+                                imageVector = if (bioAvail) Icons.Filled.VerifiedUser else Icons.Filled.Warning,
+                                contentDescription = null,
+                                tint = statusColor,
+                                modifier = Modifier.size(20.dp)
+                            )
+                            Column(Modifier.weight(1f)) {
+                                Text(
+                                    text = when (bioStatus) {
+                                        BiometricAvailability.READY -> if (isBn) "রিয়েল বায়োমেট্রিক প্রস্তুত" else "Real Biometric Ready"
+                                        BiometricAvailability.NONE_ENROLLED -> if (isBn) "ফিঙ্গারপ্রিন্ট/ফেস এনরোল করা হয়নি" else "No Biometric Enrolled"
+                                        BiometricAvailability.NO_HARDWARE -> if (isBn) "বায়োমেট্রিক সেন্সর পাওয়া যায়নি" else "No Biometric Hardware"
+                                        BiometricAvailability.UNAVAILABLE -> if (isBn) "বায়োমেট্রিক সাময়িকভাবে বন্ধ" else "Biometric Unavailable"
+                                    },
+                                    style = MaterialTheme.typography.labelLarge,
+                                    fontWeight = FontWeight.Bold,
+                                    color = statusColor
+                                )
+                                Text(
+                                    text = if (hasFaceHw) {
+                                        if (isBn) "ফেস ও ফিঙ্গারপ্রিন্ট সেন্সর সমর্থিত" else "Face & Fingerprint hardware detected"
+                                    } else {
+                                        if (isBn) "ফিঙ্গারপ্রিন্ট/সিস্টেম বায়োমেট্রিক প্রম্পট" else "System BiometricPrompt verification"
+                                    },
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                            if (bioStatus == BiometricAvailability.NONE_ENROLLED) {
+                                TextButton(
+                                    onClick = { SecurityManager.openEnrollmentSettings(context) },
+                                    modifier = Modifier.heightIn(min = 48.dp).testTag("settings_open_bio_enroll_btn")
+                                ) {
+                                    Text(if (isBn) "সেটিংস" else "Enroll", fontWeight = FontWeight.Bold)
                                 }
                             }
                         }
@@ -615,6 +736,35 @@ fun SettingsScreen(
                             color = barColor,
                             trackColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f)
                         )
+                    }
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = if (isBn) "সীমা ছুঁলেই অফলাইন পুশ সতর্কতা" else "Offline push warning when limit crossed",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.weight(1f)
+                        )
+                        OutlinedButton(
+                            onClick = {
+                                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+                                    ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
+                                ) {
+                                    notifPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+                                } else {
+                                    vm.sendBudgetTestAlert()
+                                }
+                            },
+                            modifier = Modifier.heightIn(min = 48.dp).testTag("settings_budget_test_alert_btn"),
+                            shape = RoundedCornerShape(12.dp)
+                        ) {
+                            Icon(Icons.Filled.NotificationsActive, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Spacer(Modifier.width(4.dp))
+                            Text(if (isBn) "টেস্ট অ্যালার্ট" else "Test Alert", maxLines = 1)
+                        }
                     }
                     HorizontalDivider(color = MaterialTheme.colorScheme.outline.copy(alpha = 0.25f))
                     SettingsClickRow3D(

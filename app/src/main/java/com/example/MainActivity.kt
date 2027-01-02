@@ -31,7 +31,9 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.fragment.app.FragmentActivity
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.navigation.NavGraph.Companion.findStartDestination
@@ -126,7 +128,7 @@ class MainActivity : FragmentActivity() {
                                 var expenseInitialFilter by remember { mutableStateOf("MONTH") }
 
                                 val showBottomBar = currentRoute in setOf(
-                                    Routes.HOME, Routes.HISAB, Routes.REPORTS, Routes.SETTINGS
+                                    Routes.HOME, Routes.BAKI, Routes.HISAB, Routes.REPORTS, Routes.SETTINGS
                                 )
 
                                 // Double back-press exit confirmation on root Home tab
@@ -145,7 +147,7 @@ class MainActivity : FragmentActivity() {
                                 }
 
                                 val navigateTo: (String) -> Unit = { route ->
-                                    if (route in setOf(Routes.HOME, Routes.HISAB, Routes.REPORTS, Routes.SETTINGS)) {
+                                    if (route in setOf(Routes.HOME, Routes.BAKI, Routes.HISAB, Routes.REPORTS, Routes.SETTINGS)) {
                                         navController.navigate(route) {
                                             popUpTo(navController.graph.findStartDestination().id) { saveState = true }
                                             launchSingleTop = true
@@ -197,6 +199,13 @@ class MainActivity : FragmentActivity() {
                                                     navigateTo(Routes.TX_LIST_EXPENSE)
                                                 },
                                                 onDeleteTx = { txId -> viewModel.deleteTransaction(txId) }
+                                            )
+                                        }
+                                        composable(Routes.BAKI) {
+                                            BakiKhataScreen(
+                                                state = state,
+                                                vm = viewModel,
+                                                onTogglePrivacy = { viewModel.toggleHideBalances() }
                                             )
                                         }
                                         composable(Routes.HISAB) {
@@ -422,13 +431,13 @@ private fun IOSFloatingGlassDock(
         modifier = Modifier
             .fillMaxWidth()
             .windowInsetsPadding(WindowInsets.navigationBars)
-            .padding(horizontal = 16.dp, vertical = 10.dp),
+            .padding(horizontal = 10.dp, vertical = 10.dp),
         contentAlignment = Alignment.Center
     ) {
         Surface(
             modifier = Modifier
                 .fillMaxWidth()
-                .widthIn(max = 480.dp)
+                .widthIn(max = 500.dp)
                 .shadow(
                     elevation = if (isDark) 16.dp else 20.dp,
                     shape = RoundedCornerShape(34.dp),
@@ -442,17 +451,20 @@ private fun IOSFloatingGlassDock(
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(70.dp)
-                    .padding(horizontal = 8.dp),
+                    .height(68.dp)
+                    .padding(horizontal = 6.dp),
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceAround
+                horizontalArrangement = Arrangement.SpaceBetween
             ) {
                 BottomNavTab.entries.forEach { tab ->
                     if (tab == BottomNavTab.ADD) {
-                        Box(contentAlignment = Alignment.Center) {
+                        Box(
+                            modifier = Modifier.padding(horizontal = 2.dp),
+                            contentAlignment = Alignment.Center
+                        ) {
                             Box(
                                 modifier = Modifier
-                                    .size(56.dp)
+                                    .size(50.dp)
                                     .graphicsLayer {
                                         scaleX = fabPulse + 0.08f
                                         scaleY = fabPulse + 0.08f
@@ -462,7 +474,7 @@ private fun IOSFloatingGlassDock(
                             )
                             Box(
                                 modifier = Modifier
-                                    .size(54.dp)
+                                    .size(48.dp)
                                     .graphicsLayer {
                                         scaleX = fabPulse
                                         scaleY = fabPulse
@@ -483,7 +495,7 @@ private fun IOSFloatingGlassDock(
                                     Icons.Filled.Add,
                                     contentDescription = s.navAdd,
                                     tint = GoldLight,
-                                    modifier = Modifier.size(30.dp)
+                                    modifier = Modifier.size(26.dp)
                                 )
                             }
                         }
@@ -491,6 +503,7 @@ private fun IOSFloatingGlassDock(
                         val selected = currentRoute == tab.route
                         val label = when (tab) {
                             BottomNavTab.HOME -> s.navHome
+                            BottomNavTab.BAKI -> s.navBaki
                             BottomNavTab.HISAB -> s.navHisab
                             BottomNavTab.REPORTS -> s.navReports
                             BottomNavTab.SETTINGS -> s.navSettings
@@ -517,11 +530,11 @@ private fun IOSFloatingGlassDock(
                             modifier = Modifier
                                 .weight(1f)
                                 .heightIn(min = 50.dp)
-                                .clip(RoundedCornerShape(22.dp))
+                                .clip(RoundedCornerShape(20.dp))
                                 .background(pillBg)
                                 .testTag("bottom_nav_${tab.name.lowercase()}")
                                 .clickable { onTabSelect(tab) }
-                                .padding(vertical = 6.dp),
+                                .padding(vertical = 5.dp, horizontal = 1.dp),
                             horizontalAlignment = Alignment.CenterHorizontally,
                             verticalArrangement = Arrangement.spacedBy(2.dp)
                         ) {
@@ -530,7 +543,7 @@ private fun IOSFloatingGlassDock(
                                 contentDescription = label,
                                 tint = if (selected) activeTint else inactiveTint,
                                 modifier = Modifier
-                                    .size(22.dp)
+                                    .size(20.dp)
                                     .graphicsLayer {
                                         scaleX = iconScale
                                         scaleY = iconScale
@@ -539,10 +552,12 @@ private fun IOSFloatingGlassDock(
                             )
                             Text(
                                 text = label,
-                                style = MaterialTheme.typography.labelSmall,
+                                style = MaterialTheme.typography.labelSmall.copy(fontSize = 9.5.sp),
                                 color = if (selected) activeTint else inactiveTint,
                                 fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
-                                maxLines = 1
+                                maxLines = 1,
+                                softWrap = false,
+                                overflow = TextOverflow.Ellipsis
                             )
                         }
                     }
